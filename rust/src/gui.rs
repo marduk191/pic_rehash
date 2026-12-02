@@ -2,8 +2,10 @@
 //! presets, basic transforms, advanced techniques, strength/min-dist,
 //! format/metadata, output dir, file queue, background worker, results.
 //!
-//! Look: dark-first design system — flat cards on a deep panel, indigo
-//! accent, rounded controls; a header toggle switches to light.
+//! Look: dark-first two-pane layout — a left controls rail of full-width
+//! cards, a center column with the file queue and before/after preview,
+//! and a log strip that only appears while there is something to show.
+//! A header toggle switches between the dark and light palettes.
 
 use crate::adv::{ADV_FILE_NAMES, ADV_TRANSFORM_NAMES};
 use crate::opts::{self, Opts, PRESETS, TRANSFORM_NAMES};
@@ -52,6 +54,11 @@ fn apply_style(ctx: &egui::Context, dark: bool) {
         v.widgets.active.bg_fill = Color32::from_rgb(58, 66, 90);
     }
     ctx.set_visuals(v);
+    ctx.style_mut(|st| {
+        st.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        st.spacing.button_padding = Vec2::new(10.0, 5.0);
+        st.spacing.slider_width = 220.0;
+    });
 }
 
 /// Settle on the dark Windows title bar (DWMWA_USE_IMMERSIVE_DARK_MODE).
@@ -149,6 +156,7 @@ pub struct App {
     thumbs: HashMap<(PathBuf, u32), egui::TextureHandle>,
     preview: Option<(PathBuf, PathBuf, egui::TextureHandle, egui::TextureHandle)>,
     pending_preview: Option<(PathBuf, PathBuf)>,
+    rail_init: bool,
 }
 
 impl Default for App {
@@ -172,6 +180,7 @@ impl Default for App {
             thumbs: HashMap::new(),
             preview: None,
             pending_preview: None,
+            rail_init: false,
         }
     }
 }
@@ -375,23 +384,32 @@ impl App {
         });
     }
 
-    /// Rounded content card — the basic visual unit of the layout.
+    /// Full-width rounded content card — the basic visual unit of the rail.
     fn card<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
         let fill = ui.visuals().widgets.noninteractive.weak_bg_fill;
         let stroke = ui.visuals().widgets.noninteractive.bg_stroke.color;
         egui::Frame::new()
             .fill(fill)
             .corner_radius(12.0)
-            .inner_margin(egui::Margin::symmetric(14, 10))
+            .inner_margin(egui::Margin::symmetric(12, 10))
             .stroke(egui::Stroke::new(1.0, stroke))
-            .show(ui, content)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                content(ui)
+            })
             .inner
     }
 
     fn section_title(ui: &mut Ui, text: &str) {
-        ui.label(egui::RichText::new(text).strong().size(13.0).color(muted_for(ui.visuals().dark_mode)));
-        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(text)
+                .strong()
+                .size(11.0)
+                .color(muted_for(ui.visuals().dark_mode)),
+        );
+        ui.add_space(6.0);
     }
+
 }
 
 impl eframe::App for App {
@@ -427,11 +445,7 @@ impl App {
 
         // ---- header -----------------------------------------------------
         egui::TopBottomPanel::top("header")
-            .frame(
-                egui::Frame::new()
-                    .fill(ctx.style().visuals.panel_fill)
-                    .inner_margin(egui::Margin::symmetric(16, 10)),
-            )
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 10)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new("PicCloak").size(22.0).strong().color(ACCENT));
@@ -447,11 +461,12 @@ impl App {
                 });
             });
 
-        // ---- footer / run log -------------------------------------------
-        egui::TopBottomPanel::bottom("footer")
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
-            .show(ctx, |ui| {
-                if self.job.running || self.job.total > 0 {
+        // ---- footer / run log (only when there is something to show) ----
+        let show_log = self.job.running || !self.job.log.is_empty();
+        if show_log {
+            egui::TopBottomPanel::bottom("footer")
+                .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)))
+                .show(ctx, |ui| {
                     let frac = self.job.done as f32 / (self.job.total.max(1) as f32);
                     ui.add(
                         ProgressBar::new(frac)
@@ -460,7 +475,7 @@ impl App {
                     );
                     App::card(ui, |ui| {
                         ScrollArea::vertical()
-                            .max_height(120.0)
+                            .max_height(110.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 for line in &self.job.log {
@@ -484,17 +499,52 @@ impl App {
                             });
                         }
                     });
-                }
-            });
+                });
+        }
 
-        // ---- main column --------------------------------------------------
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 10)))
+        // ---- controls rail (left, bounded width) ------------------------
+        egui::SidePanel::left("controls")
+            .resizable(true)
+            .exact_width(340.0)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 12)))
             .show(ctx, |ui| {
-                ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 10.0;
+                // pinned run button at the bottom of the rail
+                egui::TopBottomPanel::bottom("runbar")
+                    .frame(
+                        egui::Frame::new()
+                            .fill(Color32::TRANSPARENT)
+                            .inner_margin(egui::Margin::symmetric(0, 8)),
+                    )
+                    .show_inside(ui, |ui| {
+                        note_drawn("button:cloak");
+                        let busy = self.job.running;
+                        ui.add_enabled_ui(!busy && !self.files.is_empty(), |ui| {
+                            if ui
+                                .add_sized(
+                                    Vec2::new(ui.available_width(), 42.0),
+                                    egui::Button::new(
+                                        egui::RichText::new(if busy { "Cloaking..." } else { "Cloak!" })
+                                            .strong()
+                                            .size(16.0)
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(ACCENT)
+                                    .corner_radius(12.0),
+                                )
+                                .clicked()
+                            {
+                                self.run(ctx);
+                            }
+                        });
+                    });
+                let mut sa = ScrollArea::vertical().auto_shrink([false, false]);
+                if !self.rail_init {
+                    sa = sa.vertical_scroll_offset(0.0);
+                    self.rail_init = true;
+                }
+                sa.show(ui, |ui| {
+                      ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
 
                         // preset chips
                         App::card(ui, |ui| {
@@ -510,7 +560,7 @@ impl App {
                                             .color(if sel { Color32::WHITE } else { Color32::from_gray(200) }),
                                     )
                                     .corner_radius(9.0)
-                                    .min_size(Vec2::new(74.0, 28.0));
+                                    .min_size(Vec2::new(66.0, 28.0));
                                     let btn = if sel { btn.fill(ACCENT) } else { btn };
                                     if ui.add(btn).clicked() {
                                         self.apply_preset(label);
@@ -523,7 +573,7 @@ impl App {
                                         .color(if sel { Color32::WHITE } else { Color32::from_gray(200) }),
                                 )
                                 .corner_radius(9.0)
-                                .min_size(Vec2::new(74.0, 28.0));
+                                .min_size(Vec2::new(66.0, 28.0));
                                 let btn = if sel { btn.fill(ACCENT) } else { btn };
                                 if ui.add(btn).clicked() {
                                     self.preset = "custom".into();
@@ -534,21 +584,18 @@ impl App {
                         // strength + distance
                         App::card(ui, |ui| {
                             App::section_title(ui, "INTENSITY");
-                            ui.horizontal(|ui| {
-                                ui.label("strength");
-                                ui.add(egui::Slider::new(&mut self.strength, 0.05..=1.0).show_value(true));
-                                if self.strength != self.strength.clamp(0.05, 1.0) {
-                                    self.preset = "custom".into();
-                                }
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("min pHash distance");
-                                let mut d = self.min_dist as i32;
-                                if ui.add(egui::Slider::new(&mut d, 0..=16)).changed() {
-                                    self.min_dist = d.max(0) as u32;
-                                    self.preset = "custom".into();
-                                }
-                            });
+                            ui.label("strength");
+                            ui.add(egui::Slider::new(&mut self.strength, 0.05..=1.0).show_value(true));
+                            if self.strength != self.strength.clamp(0.05, 1.0) {
+                                self.preset = "custom".into();
+                            }
+                            ui.add_space(4.0);
+                            ui.label("min pHash distance");
+                            let mut d = self.min_dist as i32;
+                            if ui.add(egui::Slider::new(&mut d, 0..=16)).changed() {
+                                self.min_dist = d.max(0) as u32;
+                                self.preset = "custom".into();
+                            }
                         });
 
                         // basic transforms
@@ -560,190 +607,186 @@ impl App {
                         // advanced
                         App::card(ui, |ui| {
                             App::section_title(ui, "ADVANCED TECHNIQUES");
-                            ui.label(
-                                egui::RichText::new(
-                                    "geometry jitter, low-freq noise, LSB planes, JPEG quant-table fuzz, \
-                                     double-compress history, sRGB ICC, comment/dpi fuzz, deep fake EXIF+GPS",
-                                )
-                                .size(11.0)
-                                .color(muted),
-                            );
-                            ui.add_space(4.0);
                             App::checkboxes(ui, &ADV_TRANSFORM_NAMES, &mut self.adv);
+                            ui.add_space(4.0);
                             App::checkboxes(ui, &ADV_FILE_NAMES, &mut self.adv);
                         });
 
                         // output options
                         App::card(ui, |ui| {
                             App::section_title(ui, "OUTPUT");
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.horizontal(|ui| {
                                 ui.label("format");
                                 note_drawn("combo:format");
                                 egui::ComboBox::from_id_salt("fmt")
+                                    .width(78.0)
                                     .selected_text(self.format.clone())
                                     .show_ui(ui, |ui| {
                                         for f in ["keep", "JPEG", "PNG", "WEBP"] {
                                             ui.selectable_value(&mut self.format, f.to_string(), f);
                                         }
                                     });
+                                ui.add_space(6.0);
                                 ui.label("metadata");
                                 note_drawn("combo:metadata");
                                 egui::ComboBox::from_id_salt("meta")
+                                    .width(78.0)
                                     .selected_text(self.metadata.clone())
                                     .show_ui(ui, |ui| {
                                         for m in ["strip", "keep", "fake"] {
                                             ui.selectable_value(&mut self.metadata, m.to_string(), m);
                                         }
                                     });
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
                                 note_drawn("cb:pad_bytes");
                                 note_drawn("cb:times");
                                 ui.checkbox(&mut self.pad_bytes, "pad bytes");
                                 ui.checkbox(&mut self.times, "random times");
                             });
-                            ui.add_space(4.0);
+                            ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 ui.label("folder");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.out_dir)
-                                        .hint_text("empty = 'cloaked' folder next to each image")
-                                        .desired_width(340.0),
+                                        .hint_text("cloaked/ next to image")
+                                        .desired_width(150.0),
                                 );
                                 if ui.button("...").clicked() {
                                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                                         self.out_dir = d.display().to_string();
                                     }
                                 }
-                                ui.add_space(10.0);
+                            });
+                            ui.horizontal(|ui| {
                                 ui.label("seed");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.seed)
                                         .hint_text("random")
-                                        .desired_width(90.0),
+                                        .desired_width(120.0),
                                 );
                             });
                         });
-
-                        // file queue
-                        App::card(ui, |ui| {
-                            App::section_title(ui, "FILES");
-                            ui.horizontal(|ui| {
-                                ui.label(format!("{} queued", self.files.len()));
-                                ui.add_space(8.0);
-                                if ui.button("+ Add images").clicked() {
-                                    self.pick_files();
-                                }
-                                if ui.button("+ Add folder").clicked() {
-                                    self.pick_folder();
-                                }
-                                if ui.button("Clear").clicked() {
-                                    self.files.clear();
-                                }
-                            });
-                            ui.add_space(4.0);
-                            if self.files.is_empty() {
-                                ui.label(
-                                    egui::RichText::new("drop images here, or use Add images")
-                                        .italics()
-                                        .color(muted),
-                                );
-                            }
-                            ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
-                                let ctx2 = ui.ctx().clone();
-                                for i in 0..self.files.len() {
-                                    let f = self.files[i].clone();
-                                    let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-                                    let tex = Self::tex_for(&ctx2, &mut self.thumbs, &f, 64);
-                                    ui.horizontal(|ui| {
-                                        if let Some(t) = tex {
-                                            let [tw, th] = t.size();
-                                            let (sx, sy) = (tw as f32, th as f32);
-                                            let scale = (44.0 / sx.max(1.0)).min(44.0 / sy.max(1.0));
-                                            ui.add(
-                                                egui::Image::from_texture(&t)
-                                                    .max_size(Vec2::new((sx * scale).max(8.0), (sy * scale).max(8.0)))
-                                                    .corner_radius(6.0),
-                                            );
-                                        }
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{}  -  {}",
-                                                f.file_name()
-                                                    .map(|x| x.to_string_lossy().to_string())
-                                                    .unwrap_or_default(),
-                                                human_bytes(size),
-                                            ))
-                                            .size(12.0),
-                                        );
-                                    });
-                                }
-                            });
-                        });
-
-                        // preview card
-                        if let Some((s, _d, ts, td)) = &self.preview {
-                            App::card(ui, |ui| {
-                                App::section_title(
-                                    ui,
-                                    &format!(
-                                        "PREVIEW - {}",
-                                        s.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()
-                                    ),
-                                );
-                                ui.horizontal(|ui| {
-                                    for (t, tag) in [(ts, "original"), (td, "cloaked")] {
-                                        let [tw, th] = t.size();
-                                        let (sx, sy) = (tw as f32, th as f32);
-                                        let scale = (300.0 / sx.max(1.0)).min(300.0 / sy.max(1.0)).min(1.0f32);
-                                        ui.vertical(|ui| {
-                                            ui.label(egui::RichText::new(tag).size(11.0).color(muted));
-                                            ui.add(
-                                                egui::Image::from_texture(t)
-                                                    .max_size(Vec2::new(sx * scale, sy * scale))
-                                                    .corner_radius(8.0),
-                                            );
-                                        });
-                                    }
-                                });
-                            });
-                        }
-
-                        ui.add_space(4.0);
-
-                        // the big button
-                        note_drawn("button:cloak");
-                        let busy = self.job.running;
-                        ui.add_enabled_ui(!busy && !self.files.is_empty(), |ui| {
-                            if ui
-                                .add_sized(
-                                    Vec2::new(240.0, 42.0),
-                                    egui::Button::new(
-                                        egui::RichText::new(if busy { "Cloaking..." } else { "Cloak!" })
-                                            .strong()
-                                            .size(16.0)
-                                            .color(Color32::WHITE),
-                                    )
-                                    .fill(ACCENT)
-                                    .corner_radius(12.0),
-                                )
-                                .clicked()
-                            {
-                                self.run(ctx);
-                            }
-                        });
-                        ui.add_space(12.0);
+                      });
                     });
             });
-    }
-}
 
-fn human_bytes(n: u64) -> String {
-    if n < 1024 {
-        format!("{n} B")
-    } else if n < 1024 * 1024 {
-        format!("{:.1} KB", n as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
+        // ---- center: file queue + before/after preview ------------------
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(14, 12)))
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                // queue strip across the top
+                App::card(ui, |ui| {
+                    App::section_title(ui, &format!("FILES ({})", self.files.len()));
+                    ui.horizontal(|ui| {
+                        if ui.button("+ Add images").clicked() {
+                            self.pick_files();
+                        }
+                        if ui.button("+ Add folder").clicked() {
+                            self.pick_folder();
+                        }
+                        if ui.button("Clear").clicked() {
+                            self.files.clear();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    if self.files.is_empty() {
+                        ui.label(
+                            egui::RichText::new("drop images anywhere, or use Add images")
+                                .italics()
+                                .color(muted),
+                        );
+                    } else {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(10.0, 10.0);
+                            let ctx2 = ui.ctx().clone();
+                            for f in self.files.clone() {
+                                if let Some(t) = Self::tex_for(&ctx2, &mut self.thumbs, &f, 64) {
+                                    let name = f
+                                        .file_name()
+                                        .map(|x| x.to_string_lossy().to_string())
+                                        .unwrap_or_default();
+                                    let mut clicked = false;
+                                    ui.vertical(|ui| {
+                                        ui.set_width(84.0);
+                                        let [tw, th] = t.size();
+                                        let (sx, sy) = (tw as f32, th as f32);
+                                        let scale = (56.0 / sx.max(1.0)).min(56.0 / sy.max(1.0));
+                                        let ir = ui.add(
+                                            egui::Image::from_texture(&t)
+                                                .max_size(Vec2::new(
+                                                    (sx * scale).max(8.0),
+                                                    (sy * scale).max(8.0),
+                                                ))
+                                                .corner_radius(6.0)
+                                                .sense(egui::Sense::click()),
+                                        );
+                                        clicked = ir.clicked();
+                                        let disp: String = name.chars().take(13).collect();
+                                        ui.label(
+                                            egui::RichText::new(disp)
+                                                .size(10.0)
+                                                .color(muted_for(ui.visuals().dark_mode)),
+                                        );
+                                    });
+                                    if clicked {
+                                        self.pending_preview = Some((f.clone(), f.clone()));
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+
+                ui.add_space(12.0);
+
+                // before / after preview
+                match &self.preview {
+                    Some((s, _d, ts, td)) => {
+                        App::card(ui, |ui| {
+                            App::section_title(
+                                ui,
+                                &format!(
+                                    "PREVIEW — {}",
+                                    s.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()
+                                ),
+                            );
+                            let avail = ui.available_width();
+                            let cell_w = ((avail - 24.0) / 2.0).max(120.0);
+                            ui.horizontal(|ui| {
+                                for (t, tag) in [(ts, "original"), (td, "cloaked")] {
+                                    ui.vertical(|ui| {
+                                        ui.set_width(cell_w);
+                                        ui.label(egui::RichText::new(tag).size(11.0).color(muted));
+                                        let [tw, th] = t.size();
+                                        let (sx, sy) = (tw as f32, th as f32);
+                                        let scale = (cell_w / sx.max(1.0)).min(320.0 / sy.max(1.0)).min(1.0f32);
+                                        ui.add(
+                                            egui::Image::from_texture(t)
+                                                .max_size(Vec2::new(sx * scale, sy * scale))
+                                                .corner_radius(8.0),
+                                        );
+                                    });
+                                    ui.add_space(12.0);
+                                }
+                            });
+                        });
+                    }
+                    None => {
+                        App::card(ui, |ui| {
+                            App::section_title(ui, "PREVIEW");
+                            ui.label(
+                                egui::RichText::new("run Cloak!, pick a queued image, or a result to compare")
+                                    .italics()
+                                    .color(muted),
+                            );
+                        });
+                    }
+                }
+                });
+            });
     }
 }
 
@@ -754,8 +797,8 @@ fn human_bytes(n: u64) -> String {
 pub fn run_gui(initial_files: Vec<PathBuf>) -> Result<(), String> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1000.0, 800.0])
-            .with_min_inner_size([760.0, 560.0])
+            .with_inner_size([1120.0, 820.0])
+            .with_min_inner_size([860.0, 560.0])
             .with_title(WINDOW_TITLE),
         ..Default::default()
     };
