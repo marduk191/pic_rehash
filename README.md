@@ -38,9 +38,27 @@ EXIF metadata, timestamps, and file size.
 Double-click `Start PicCloak.bat` (uses the `.venv` in this folder,
 creates it + installs Pillow if missing).
 
+## Rust port (`rust/`)
+A native single-binary port of the same tool (egui/eframe GUI + headless
+CLI). Engine parity is by behavior, not by bit-identical hashes: the Rust
+pHash is an independent implementation (differs a few bits from the
+Python one; each side's acceptance test uses its own hash).
+
+    cd rust
+    cargo build --release            # target\release\piccloak.exe
+    piccloak.exe                     # GUI (same tabs/controls as the tkinter app)
+    piccloak.exe one.jpg two.png --preset paranoid --pad-bytes --seed 7
+    piccloak.exe img.jpg --probe     # size/md5/pHash report
+    piccloak.exe --selftest          # offscreen GUI layout check (widget list)
+
+Same presets (light/medium/strong/paranoid), same transform and advanced
+technique names, same output naming (`<name>_cloaked.<ext>` into a
+`cloaked` folder next to each image, or `--out DIR`).
+
 ## Test
     .venv\Scripts\python.exe test_core.py        # engine test suite
     .venv\Scripts\python.exe app.py --process one.jpg --out out --preset medium
+    cd rust && cargo test                        # Rust engine tests (16)
 
 ## Caveats
 - No tool defeats human eyes or neural embeddings (e.g. reverse-image

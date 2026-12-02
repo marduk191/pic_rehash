@@ -1,0 +1,19 @@
+[package]
+name = "piccloak"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+eframe = "0.31"
+filetime = "0.2.30"
+flate2 = "1.1.11"
+image = "0.25.10"
+image-webp = "=0.1.2"
+jpeg-encoder = "0.7.1"
+md-5 = "0.11.0"
+rand = "0.9"
+rfd = "0.18.0"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+time = { version = "0.3.55", features = ["local-offset"] }
