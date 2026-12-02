@@ -73,6 +73,7 @@ pub fn preset_adv(preset: &str) -> Vec<String> {
             "freq_noise",
             "sensor_noise",
             "color_redist",
+            "photodna_edge",
             "qtable_fuzz",
             "file_fuzz",
         ],

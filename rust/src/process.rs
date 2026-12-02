@@ -254,7 +254,10 @@ pub fn process_one(src: &Path, dst: &Path, opts: &Opts, seed: Option<u64>) -> Re
             }
             tries += 1;
             if opts.steer {
-                work = adv::dct_flip(&work, &mut rng, target.max(short).min(64));
+                // Multiresolution DCT flip (ATKSCOPES, USENIX Sec '25): nudge
+                // near-median coefficients at 32/16/8 scales so the perturbation
+                // survives multi-window / multi-scale extraction (PDQ etc.).
+                work = adv::dct_flip_multi(&work, &mut rng, target.max(short).min(64));
             } else {
                 work = build(1.0 + 0.7 * f64::from(tries), &mut rng);
             }

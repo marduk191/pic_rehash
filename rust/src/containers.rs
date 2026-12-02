@@ -377,4 +377,47 @@ mod tests {
         assert!(!has_c2pa(b"plain jpeg bytes, no credentials"));
         assert!(!has_c2pa(b"c2")); // too short to contain a 4-byte box type
     }
+
+    /// Build a valid JPEG with a C2PA marker sitting in an APP2 segment
+    /// (real C2PA manifests ride in the file bytes; decoders stop at EOI).
+    fn jpeg_with_c2pa() -> Vec<u8> {
+        use image::{ImageBuffer, Rgb};
+        let rgb = ImageBuffer::from_fn(16, 16, |x, y| {
+            Rgb([(x as u8).wrapping_mul(3), (y as u8).wrapping_mul(5), (x ^ y) as u8])
+        });
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            use jpeg_encoder::{ColorType, Encoder};
+            Encoder::new(&mut buf, 90)
+                .encode(rgb.as_raw(), 16, 16, ColorType::Rgb)
+                .unwrap();
+        }
+        // Insert an APP2 segment carrying the c2ma marker just before the EOI.
+        let data = b"c2ma content-credentials manifest";
+        let len = (2 + data.len()) as u16;
+        let eoi = buf.len() - 2; // FF D9
+        buf.splice(eoi..eoi, [0xFF, 0xE2, (len >> 8) as u8, len as u8]);
+        buf.splice(eoi + 4..eoi + 4, data.to_vec());
+        buf
+    }
+
+    #[test]
+    fn c2pa_stripped_on_reencode() {
+        // Report: "verify once on a C2PA-tagged source" — the fresh re-encode
+        // must drop the manifest so the content binding is invalidated.
+        let src = jpeg_with_c2pa();
+        assert!(has_c2pa(&src), "source must carry the C2PA marker");
+        // decode -> pixels -> fresh encode: the manifest must be gone
+        let img = image::load_from_memory(&src).expect("decode C2PA-tagged JPEG").to_rgb8();
+        let mut out: Vec<u8> = Vec::new();
+        {
+            use jpeg_encoder::{ColorType, Encoder};
+            Encoder::new(&mut out, 90)
+                .encode(img.as_raw(), img.width() as u16, img.height() as u16, ColorType::Rgb)
+                .unwrap();
+        }
+        assert!(!has_c2pa(&out), "re-encoded output must not carry the C2PA marker");
+        // and the pixels must survive intact (16x16, same dimensions)
+        assert_eq!((img.width(), img.height()), (16, 16));
+    }
 }
