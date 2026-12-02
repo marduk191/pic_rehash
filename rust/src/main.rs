@@ -156,6 +156,10 @@ fn main() {
         strength: if has("--strength") { o.strength } else { base.strength },
         min_dist: if has("--min-dist") { o.min_dist } else { base.min_dist },
         adv: if has("--adv") { o.adv } else { base.adv },
+        format: if has("--format") { o.format } else { base.format },
+        metadata: if has("--metadata") { o.metadata } else { base.metadata },
+        pad_bytes: if has("--pad-bytes") { o.pad_bytes } else { base.pad_bytes },
+        times: if has("--no-times") { o.times } else { base.times },
         ..base
     };
 

@@ -170,23 +170,7 @@ fn freq_noise(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
     let radius = (block / 2).max(1);
     let blurred = box_blur_plane(&plane, w as usize, h as usize, radius);
     // (v - 128) * amp / 127 + 128  -> noise centred on 128, scaled by amp
-    let mut out = img.clone();
-    macro_rules! bump {
-        ($buf:expr, $channels:expr) => {{
-            let b = $buf;
-            ImageBuffer::from_fn(w, h, |x, y| {
-                let n = (blurred[y as usize * w as usize + x as usize] - 128.0) * amp / 127.0;
-                let p = b.get_pixel(x, y);
-                let mut c = p.0;
-                for ch in $channels {
-                    c[ch] = (i32::from(c[ch]) + n.round() as i32).clamp(0, 255) as u8;
-                }
-                *p
-            })
-        }};
-    }
-    // macro can't write through get_pixel; do it explicitly instead
-    out = match img {
+    let out = match img {
         DynamicImage::ImageRgb8(b) => {
             let o = ImageBuffer::from_fn(w, h, |x, y| {
                 let n = (blurred[y as usize * w as usize + x as usize] - 128.0) * amp / 127.0;
@@ -232,7 +216,16 @@ fn freq_noise(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
         }
         other => {
             let b = other.to_rgb8();
-            DynamicImage::ImageRgb8(bump!(b, [0usize, 1, 2]))
+            let o = ImageBuffer::from_fn(w, h, |x, y| {
+                let n = (blurred[y as usize * w as usize + x as usize] - 128.0) * amp / 127.0;
+                let p = b.get_pixel(x, y).0;
+                Rgb([
+                    (i32::from(p[0]) + n.round() as i32).clamp(0, 255) as u8,
+                    (i32::from(p[1]) + n.round() as i32).clamp(0, 255) as u8,
+                    (i32::from(p[2]) + n.round() as i32).clamp(0, 255) as u8,
+                ])
+            });
+            DynamicImage::ImageRgb8(o)
         }
     };
     let _ = add_noise_plane; // keep the import used across cfgs
@@ -250,12 +243,14 @@ fn vignette(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
         let dy = f64::from(y) - cy;
         let dist = (dx * dx + dy * dy).sqrt() / half;
         let v = (dist * 255.0).clamp(0.0, 255.0) as i32;
+        // darkening amount at this pixel: 0 at the centre, up to `amp` at the rim
         let m = (((v - 40).max(0) as f32) / 215.0 * amp).min(60.0);
+        let keep = (255.0 - f64::from(m)) / 255.0;
         let p = src.get_pixel(x, y).0;
         Rgb([
-            (f32::from(p[0]) * m / 255.0) as u8,
-            (f32::from(p[1]) * m / 255.0) as u8,
-            (f32::from(p[2]) * m / 255.0) as u8,
+            (f64::from(p[0]) * keep) as u8,
+            (f64::from(p[1]) * keep) as u8,
+            (f64::from(p[2]) * keep) as u8,
         ])
     });
     let _ = rng;

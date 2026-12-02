@@ -39,12 +39,12 @@ pub fn jpeg_split(bytes: &[u8]) -> Option<Vec<Seg>> {
         if len < 2 || i + 2 + len > bytes.len() {
             return None;
         }
-        let data = bytes[i + 4..i + 2 + len].to_vec();
-        segs.push(Seg { marker, data, tail: false });
-        i += 2 + len;
         if marker == 0xda {
-            // SOS: everything up to (and including) EOI is entropy-coded data
-            let mut j = i;
+            // SOS: the length+header, entropy data, and EOI are one opaque tail unit.
+            // `data` holds everything after the marker, so assemble re-emits a single
+            // `FF DA <len> <header> <entropy> <EOI>` with no duplicate SOS marker.
+            let hdr_end = i + 2 + len;
+            let mut j = hdr_end;
             while j + 1 < bytes.len() {
                 if bytes[j] == 0xff && bytes[j + 1] == 0xd9 {
                     break;
@@ -52,10 +52,13 @@ pub fn jpeg_split(bytes: &[u8]) -> Option<Vec<Seg>> {
                 j += 1;
             }
             let tail_end = if j + 1 < bytes.len() { j + 2 } else { bytes.len() };
-            segs.push(Seg { marker: 0xda, data: bytes[i..tail_end].to_vec(), tail: true });
+            segs.push(Seg { marker: 0xda, data: bytes[i + 2..tail_end].to_vec(), tail: true });
             i = tail_end;
             break;
         }
+        let data = bytes[i + 4..i + 2 + len].to_vec();
+        segs.push(Seg { marker, data, tail: false });
+        i += 2 + len;
     }
     Some(segs)
 }
