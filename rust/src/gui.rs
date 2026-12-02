@@ -8,7 +8,8 @@ use crate::process::{self, Report};
 use crate::{is_image_path, plan_dst};
 use eframe::egui;
 use eframe::egui::{Color32, ProgressBar, ScrollArea, Ui, Vec2};
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 const MUTED: Color32 = Color32::from_gray(150);
@@ -31,11 +32,23 @@ pub fn selftest() -> Vec<String> {
     }
     let ctx = egui::Context::default();
     let mut app = App::default();
+    // optional: exercise thumbnails/preview for one image (PICCLOAK_SELFTEST_IMG)
+    if let Ok(pth) = std::env::var("PICCLOAK_SELFTEST_IMG") {
+        let p = PathBuf::from(pth);
+        app.files.push(p.clone());
+        app.set_preview(&ctx, p.clone(), p);
+    }
     let mut raw = egui::RawInput::default();
     raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
     ctx.run(raw, |ctx| {
         app.show(ctx);
     });
+    for ((path, _), _) in &app.thumbs {
+        note_drawn(format!("thumb:{}", path.display()));
+    }
+    if app.preview.is_some() {
+        note_drawn("preview:loaded");
+    }
     DRAWN.lock().map(|v| v.clone()).unwrap_or_default()
 }
 
@@ -47,6 +60,7 @@ struct JobState {
     current: String,
     rx: Option<Receiver<Result<Report, String>>>,
     log: Vec<String>,
+    results: Vec<(PathBuf, PathBuf)>,
 }
 
 pub struct App {
@@ -63,6 +77,9 @@ pub struct App {
     times: bool,
     seed: String,
     job: JobState,
+    thumbs: HashMap<(PathBuf, u32), egui::TextureHandle>,
+    preview: Option<(PathBuf, PathBuf, egui::TextureHandle, egui::TextureHandle)>,
+    pending_preview: Option<(PathBuf, PathBuf)>,
 }
 
 impl Default for App {
@@ -82,6 +99,9 @@ impl Default for App {
             times: true,
             seed: String::new(),
             job: JobState::default(),
+            thumbs: HashMap::new(),
+            preview: None,
+            pending_preview: None,
         }
     }
 }
@@ -202,6 +222,8 @@ impl App {
                 Ok(Ok(rep)) => {
                     self.job.done += 1;
                     self.job.current = rep.dst.display().to_string();
+                    self.job.results.push((rep.src.clone(), rep.dst.clone()));
+                    self.pending_preview = Some((rep.src.clone(), rep.dst.clone()));
                     self.job.log.push(format!(
                         "OK  {} -> {}  fmt={} {}B->{}B  dP={} dA={} dD={} tries={}",
                         rep.src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
@@ -226,6 +248,40 @@ impl App {
                     break;
                 }
             }
+        }
+    }
+
+    /// Decode + upload an image thumbnail texture (cached by path+size).
+    fn tex_for(
+        ctx: &egui::Context,
+        cache: &mut HashMap<(PathBuf, u32), egui::TextureHandle>,
+        path: &Path,
+        max: u32,
+    ) -> Option<egui::TextureHandle> {
+        let key = (path.to_path_buf(), max);
+        if let Some(t) = cache.get(&key) {
+            return Some(t.clone());
+        }
+        let img = image::ImageReader::open(path)
+            .ok()?
+            .with_guessed_format()
+            .ok()?
+            .decode()
+            .ok()?;
+        let thumb = img.thumbnail(max, max);
+        let rgba = thumb.to_rgba8();
+        let ci =
+            egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());
+        let t = ctx.load_texture(path.display().to_string(), ci, egui::TextureOptions::LINEAR);
+        cache.insert(key, t.clone());
+        Some(t)
+    }
+
+    fn set_preview(&mut self, ctx: &egui::Context, src: PathBuf, dst: PathBuf) {
+        let ts = Self::tex_for(ctx, &mut self.thumbs, &src, 512);
+        let td = Self::tex_for(ctx, &mut self.thumbs, &dst, 512);
+        if let (Some(ts), Some(td)) = (ts, td) {
+            self.preview = Some((src, dst, ts, td));
         }
     }
 
@@ -258,6 +314,9 @@ impl App {
     /// Build one frame of the UI. Split out from `update` so `--selftest`
     /// can run the whole layout offscreen and enumerate what was drawn.
     pub fn show(&mut self, ctx: &egui::Context) {
+        if let Some((s, d)) = self.pending_preview.take() {
+            self.set_preview(ctx, s, d);
+        }
         // drag & drop
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
@@ -306,6 +365,20 @@ impl App {
                         ui.label(egui::RichText::new(line).monospace().size(11.0).color(col));
                     }
                 });
+                if !self.job.results.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("preview:").size(11.0).color(MUTED));
+                        for (s, d) in self.job.results.iter().take(50) {
+                            let name = d
+                                .file_name()
+                                .map(|x| x.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            if ui.button(egui::RichText::new(name).size(11.0)).clicked() {
+                                self.pending_preview = Some((s.clone(), d.clone()));
+                            }
+                        }
+                    });
+                }
             }
             ui.add_space(4.0);
         });
@@ -427,11 +500,45 @@ impl App {
                     }
                 });
                 ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                    for f in &self.files {
-                        let size = std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
-                        ui.label(format!("{}  ({size} B)", f.display()));
+                    let ctx2 = ui.ctx().clone();
+                    for i in 0..self.files.len() {
+                        let f = self.files[i].clone();
+                        let size = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
+                        let tex = Self::tex_for(&ctx2, &mut self.thumbs, &f, 64);
+                        ui.horizontal(|ui| {
+                            if let Some(t) = tex {
+                                let [tw, th] = t.size();
+                                let (sx, sy) = (tw as f32, th as f32);
+                                let scale = (48.0 / sx.max(1.0)).min(48.0 / sy.max(1.0));
+                                ui.image((t.id(), Vec2::new((sx * scale).max(8.0), (sy * scale).max(8.0))));
+                            }
+                            ui.label(format!("{}  ({size} B)", f.display()));
+                        });
                     }
                 });
+
+                // original vs cloaked preview of the last (or chosen) result
+                if let Some((s, _d, ts, td)) = &self.preview {
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Preview: {}",
+                            s.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default()
+                        ))
+                        .strong(),
+                    );
+                    ui.horizontal(|ui| {
+                        for (t, tag) in [(ts, "original"), (td, "cloaked")] {
+                            let [tw, th] = t.size();
+                            let (sx, sy) = (tw as f32, th as f32);
+                            let scale = (300.0 / sx.max(1.0)).min(300.0 / sy.max(1.0)).min(1.0f32);
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new(tag).size(11.0).color(MUTED));
+                                ui.image((t.id(), Vec2::new(sx * scale, sy * scale)));
+                            });
+                        }
+                    });
+                }
                 ui.add_space(8.0);
 
                 // run
@@ -457,7 +564,7 @@ impl App {
 ///
 /// # Errors
 /// Propagates eframe run errors as a string.
-pub fn run_gui() -> Result<(), String> {
+pub fn run_gui(initial_files: Vec<PathBuf>) -> Result<(), String> {
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([980.0, 760.0])
@@ -468,7 +575,11 @@ pub fn run_gui() -> Result<(), String> {
     eframe::run_native(
         "PicCloak",
         opts,
-        Box::new(|_cc| Ok(Box::new(App::default()))),
+        Box::new(|_cc| {
+            let mut app = App::default();
+            app.files = initial_files;
+            Ok(Box::new(app))
+        }),
     )
     .map_err(|e| e.to_string())
 }

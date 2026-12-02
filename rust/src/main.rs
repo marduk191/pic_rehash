@@ -142,7 +142,7 @@ fn main() {
     }
 
     if files.is_empty() || gui_flag {
-        if let Err(e) = piccloak::gui::run_gui() {
+        if let Err(e) = piccloak::gui::run_gui(files.clone()) {
             eprintln!("GUI error: {e}");
             std::process::exit(1);
         }
