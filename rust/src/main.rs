@@ -34,6 +34,7 @@ fn print_usage() {
     println!("  --metadata NAME      strip | keep | fake");
     println!("  --pad-bytes          append random trailing bytes");
     println!("  --no-times           do not randomize mtime/atime");
+    println!("  --no-steer           use the noisy pHash retry loop (skip DCT steering)");
     println!("  --seed N             deterministic run");
 }
 
@@ -97,6 +98,7 @@ fn main() {
             "--metadata" => o.metadata = val(&mut i, "--metadata"),
             "--pad-bytes" => o.pad_bytes = true,
             "--no-times" => o.times = false,
+            "--no-steer" => o.steer = false,
             "--probe" => probe_mode = true,
             "--seed" => {
                 let v = val(&mut i, "--seed");
@@ -160,6 +162,7 @@ fn main() {
         metadata: if has("--metadata") { o.metadata } else { base.metadata },
         pad_bytes: if has("--pad-bytes") { o.pad_bytes } else { base.pad_bytes },
         times: if has("--no-times") { o.times } else { base.times },
+        steer: if has("--no-steer") { o.steer } else { base.steer },
         ..base
     };
 
@@ -178,7 +181,7 @@ fn main() {
         };
         match process::process_one(src, &dst, &o, seed) {
             Ok(r) => println!(
-                "OK  {} -> {}  fmt={}  {}B->{}B  dP={} dA={} dD={} tries={}",
+                "OK  {} -> {}  fmt={}  {}B->{}B  dP={} dA={} dD={} dG={} dW={} dQ={} dC={} dB={} c2pa={} tries={}",
                 src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
                 r.dst.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
                 r.format,
@@ -187,6 +190,12 @@ fn main() {
                 r.dist_p,
                 r.dist_a,
                 r.dist_d,
+                r.dist_g,
+                r.dist_w,
+                r.dist_q,
+                r.dist_c,
+                r.dist_b,
+                r.c2pa,
                 r.tries,
             ),
             Err(e) => {

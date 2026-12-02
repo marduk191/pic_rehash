@@ -25,6 +25,12 @@ pub struct Report {
     pub dist_a: u32,
     pub dist_d: u32,
     pub dist_p: u32,
+    pub dist_g: u32,
+    pub dist_w: u32,
+    pub dist_q: u32,
+    pub dist_c: u32,
+    pub dist_b: u32,
+    pub c2pa: bool,
     pub tries: u32,
     pub format: String,
     pub ok: bool,
@@ -185,6 +191,7 @@ pub fn process_one(src: &Path, dst: &Path, opts: &Opts, seed: Option<u64>) -> Re
     let adv: Vec<String> = opts.adv.clone();
     let img = decode_bytes(&src_bytes)?;
     let base = hashes::hmeta(&img);
+    let c2pa = containers::has_c2pa(&src_bytes);
     let fmt_in = detect_format(src);
     let fmt = resolve_format(&fmt_in, &opts.format);
     let src_quant: Vec<(u8, Vec<u8>)> = if fmt == "JPEG" && adv.iter().any(|a| a == "qtable_fuzz") {
@@ -231,17 +238,27 @@ pub fn process_one(src: &Path, dst: &Path, opts: &Opts, seed: Option<u64>) -> Re
     };
 
     let mut work = build(1.0, &mut rng);
-    let mut dist = hashes::hamming(base.p, hashes::hmeta(&work).p);
     let mut tries = 0u32;
-    while dist < min_dist && tries < 5 {
-        tries += 1;
-        work = build(1.0 + 0.7 * f64::from(tries), &mut rng);
-        let d2 = hashes::hamming(base.p, hashes::hmeta(&work).p);
-        if d2 >= dist {
-            dist = d2;
-        }
-        if d2 >= min_dist {
-            break;
+    // Deterministic DCT steering (arXiv 2011.09473 / Jain et al., USENIX '22):
+    // flip the low-freq coefficients nearest the pHash median until the WHOLE
+    // luma-hash set (pHash/aHash/dHash/gHash/wHash/PDQ/BlockHash) clears its
+    // floor — a 256-bit hash needs 4x the 64-bit distance to count as "far".
+    // --no-steer falls back to the old noisy retry loop (same full-set check).
+    if min_dist > 0 {
+        let mut target = min_dist.max(2);
+        loop {
+            let h = hashes::hmeta(&work);
+            let short = hashes::max_luma_shortfall(&base, &h, min_dist);
+            if short == 0 || tries >= (if opts.steer { 4 } else { 5 }) {
+                break;
+            }
+            tries += 1;
+            if opts.steer {
+                work = adv::dct_flip(&work, &mut rng, target.max(short).min(64));
+            } else {
+                work = build(1.0 + 0.7 * f64::from(tries), &mut rng);
+            }
+            target = target.max(short).saturating_add(4).min(64);
         }
     }
 
@@ -286,6 +303,11 @@ pub fn process_one(src: &Path, dst: &Path, opts: &Opts, seed: Option<u64>) -> Re
     let dist_a = hashes::hamming(base.a, new_h.a);
     let dist_d = hashes::hamming(base.d, new_h.d);
     let dist_p = hashes::hamming(base.p, new_h.p);
+    let dist_g = hashes::hamming(base.g, new_h.g);
+    let dist_w = hashes::hamming(base.w, new_h.w);
+    let dist_q = hashes::hamming256(&base.q, &new_h.q);
+    let dist_c = hashes::hamming(base.c, new_h.c);
+    let dist_b = hashes::hamming256(&base.b, &new_h.b);
     Ok(Report {
         src: src.to_path_buf(),
         dst: dst.to_path_buf(),
@@ -296,6 +318,12 @@ pub fn process_one(src: &Path, dst: &Path, opts: &Opts, seed: Option<u64>) -> Re
         dist_a,
         dist_d,
         dist_p,
+        dist_g,
+        dist_w,
+        dist_q,
+        dist_c,
+        dist_b,
+        c2pa,
         tries: tries + 1,
         format: fmt,
         ok: dist_p >= min_dist.max(1) && md5_changed,

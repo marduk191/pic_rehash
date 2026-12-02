@@ -9,6 +9,8 @@ pub struct Opts {
     pub min_dist: u32,
     /// Advanced technique names (see `adv::ADV_ALL`).
     pub adv: Vec<String>,
+    /// Deterministic DCT steering (replaces the noisy pHash retry loop).
+    pub steer: bool,
     /// Output format: "keep" | "JPEG" | "PNG" | "WEBP".
     pub format: String,
     /// Metadata handling: "strip" | "keep" | "fake".
@@ -26,6 +28,7 @@ impl Default for Opts {
             strength: 0.55,
             min_dist: 6,
             adv: Vec::new(),
+            steer: true,
             format: "keep".into(),
             metadata: "strip".into(),
             pad_bytes: false,
@@ -63,11 +66,13 @@ pub const PRESETS: [(&str, &[&str], f64, u32); 4] = [
 pub fn preset_adv(preset: &str) -> Vec<String> {
     let names: &[&str] = match preset {
         "light" => &[],
-        "medium" => &["freq_noise"],
+        "medium" => &["freq_noise", "color_redist"],
         "strong" => &[
             "aspect_stretch",
             "affine_shear",
             "freq_noise",
+            "sensor_noise",
+            "color_redist",
             "qtable_fuzz",
             "file_fuzz",
         ],

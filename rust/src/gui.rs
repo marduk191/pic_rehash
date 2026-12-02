@@ -115,7 +115,7 @@ pub fn selftest() -> Vec<String> {
     }
     let mut raw = egui::RawInput::default();
     raw.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0)));
-    ctx.run(raw, |ctx| {
+    let _ = ctx.run(raw, |ctx| {
         app.show(ctx);
     });
     for ((path, _), _) in &app.thumbs {
@@ -150,6 +150,7 @@ pub struct App {
     metadata: String,
     pad_bytes: bool,
     times: bool,
+    steer: bool,
     seed: String,
     dark: bool,
     job: JobState,
@@ -174,6 +175,7 @@ impl Default for App {
             metadata: "strip".into(),
             pad_bytes: false,
             times: true,
+            steer: o.steer,
             seed: String::new(),
             dark: true,
             job: JobState::default(),
@@ -196,6 +198,7 @@ impl App {
         self.min_dist = o.min_dist;
         self.enabled = o.enabled;
         self.adv = o.adv;
+        self.steer = o.steer;
     }
 
     fn build_opts(&self) -> Opts {
@@ -204,6 +207,7 @@ impl App {
             strength: self.strength,
             min_dist: self.min_dist,
             adv: self.adv.clone(),
+            steer: self.steer,
             format: self.format.clone(),
             metadata: self.metadata.clone(),
             pad_bytes: self.pad_bytes,
@@ -305,7 +309,7 @@ impl App {
                     self.job.results.push((rep.src.clone(), rep.dst.clone()));
                     self.pending_preview = Some((rep.src.clone(), rep.dst.clone()));
                     self.job.log.push(format!(
-                        "OK  {} -> {}  fmt={} {}B->{}B  dP={} dA={} dD={} tries={}",
+                        "OK  {} -> {}  fmt={} {}B->{}B  dP={} dA={} dD={} dG={} dW={} dQ={} dC={} dB={} c2pa={} tries={}",
                         rep.src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
                         rep.dst.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
                         rep.format,
@@ -314,6 +318,12 @@ impl App {
                         rep.dist_p,
                         rep.dist_a,
                         rep.dist_d,
+                        rep.dist_g,
+                        rep.dist_w,
+                        rep.dist_q,
+                        rep.dist_c,
+                        rep.dist_b,
+                        rep.c2pa,
                         rep.tries,
                     ));
                 }
@@ -392,7 +402,7 @@ impl App {
             .fill(fill)
             .corner_radius(12.0)
             .inner_margin(egui::Margin::symmetric(12, 10))
-            .stroke(egui::Stroke::new(1.0, stroke))
+            .stroke(egui::Stroke::new(1.0_f32, stroke))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 content(ui)
@@ -594,6 +604,14 @@ impl App {
                             let mut d = self.min_dist as i32;
                             if ui.add(egui::Slider::new(&mut d, 0..=16)).changed() {
                                 self.min_dist = d.max(0) as u32;
+                                self.preset = "custom".into();
+                            }
+                            ui.add_space(4.0);
+                            note_drawn("chk:steer");
+                            if ui
+                                .checkbox(&mut self.steer, "steer pHash to target (DCT)")
+                                .changed()
+                            {
                                 self.preset = "custom".into();
                             }
                         });

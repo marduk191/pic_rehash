@@ -376,6 +376,35 @@ mod tests {
     }
 
     #[test]
+    fn c2pa_jumfb_stripped_on_reencode() {
+        // 1) a clean fresh encode has no credentials
+        let mut rng = Rng2::new(Some(9));
+        let adv: Vec<String> = crate::adv::ADV_ALL.iter().map(|s| s.to_string()).collect();
+        let clean = encode_image_bytes(&sample(), "JPEG", &adv, &MetadataMode::Strip, &[], &mut rng, false).unwrap();
+        assert!(!containers::has_c2pa(&clean));
+
+        // 2) inject a JUMBF `c2ma` APP14 right after the SOI (a real C2PA
+        //    content-credentials manifest lives in exactly this spot)
+        let payload: Vec<u8> = b"jumb\x00\x00\x00\x0cc2ma".to_vec();
+        let mut inj = Vec::with_capacity(clean.len() + 16);
+        inj.extend_from_slice(&clean[0..2]); // SOI
+        inj.extend_from_slice(&[0xff, 0x14]); // APP14
+        inj.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        inj.extend_from_slice(&payload);
+        inj.extend_from_slice(&clean[2..]);
+        assert!(containers::has_c2pa(&inj), "injected JPEG carries c2ma");
+
+        // 3) decode (the decoder skips the APP14) and re-encode from pixels
+        let im = image::load_from_memory(&inj).expect("decodes despite APP14");
+        assert_eq!(im.dimensions(), (64, 48));
+        let out = encode_image_bytes(&im, "JPEG", &adv, &MetadataMode::Strip, &[], &mut rng, false).unwrap();
+
+        // 4) the re-encoded file is a fresh JPEG from pixels — no JUMBF box can
+        //    survive, so the C2PA credentials are gone
+        assert!(!containers::has_c2pa(&out), "re-encoded JPEG must not carry c2ma");
+    }
+
+    #[test]
     fn zigzag_is_a_permutation() {
         let mut seen = [false; 64];
         for &z in &ZIGZAG {

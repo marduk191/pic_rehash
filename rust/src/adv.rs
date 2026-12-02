@@ -4,16 +4,18 @@
 
 use crate::rng::Rng2;
 use image::GenericImageView;
-use crate::transforms::{add_noise_plane, resize_owned, sample_rgba};
+use crate::transforms::{add_noise_plane, hue_rotate, map_rgb, resize_owned, sample_rgba, to_rgb_buf};
 use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
 
 /// Pixel-level advanced transforms, applied in this order.
-pub const ADV_TRANSFORM_NAMES: [&str; 5] = [
+pub const ADV_TRANSFORM_NAMES: [&str; 7] = [
     "aspect_stretch",
     "affine_shear",
     "freq_noise",
     "vignette",
     "lsb_random",
+    "sensor_noise",
+    "color_redist",
 ];
 
 /// File-level (save-time) advanced flags.
@@ -26,8 +28,8 @@ pub const ADV_FILE_NAMES: [&str; 5] = [
 ];
 
 /// All advanced technique names (used by the GUI's "all" checkbox).
-pub const ADV_ALL: [&str; 10] = {
-    let mut all = [""; 10];
+pub const ADV_ALL: [&str; 12] = {
+    let mut all = [""; 12];
     let mut i = 0;
     while i < ADV_TRANSFORM_NAMES.len() {
         all[i] = ADV_TRANSFORM_NAMES[i];
@@ -49,6 +51,8 @@ pub fn apply_adv(name: &str, img: &DynamicImage, rng: &mut Rng2, s: f64) -> Dyna
         "freq_noise" => freq_noise(img, rng, s),
         "vignette" => vignette(img, rng, s),
         "lsb_random" => lsb_random(img, rng),
+        "sensor_noise" => sensor_noise(img, rng, s),
+        "color_redist" => color_redist(img, rng, s),
         _ => img.clone(),
     }
 }
@@ -81,7 +85,6 @@ fn affine_shear(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
     let e = rng.uniform(-1.0, 1.0) * j;
     let f = rng.uniform(-1.0, 1.0) * j;
     let (w, h) = img.dimensions();
-    let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
     let src = img.to_rgba8();
     let fill = if img.color() == image::ColorType::Rgba8 {
         [0, 0, 0, 0]
@@ -136,6 +139,13 @@ pub(crate) fn box_blur_plane(plane: &[f32], w: usize, h: usize, radius: usize) -
     a
 }
 
+/// Low-frequency hash mover: a smoothed random field added to the image.
+///
+/// This lives in the LOW-frequency band, so it shifts the DCT/Wavelet hashes
+/// (pHash, aHash, dHash, gHash, wHash, PDQ, BlockHash) by an uncontrolled
+/// amount — useful for distance, but it does NOT mask sensor PRNU, which sits
+/// in the HIGH-frequency band. For PRNU/forensic masking use `sensor_noise`
+/// instead. (Report: "low-freq noise" is a hash mover, not a PRNU counter.)
 fn freq_noise(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
     let amp = (3.0 + 14.0 * s) as f32;
     let block = *rng.pick(&[4usize, 8, 16]);
@@ -294,5 +304,369 @@ fn lsb_random(img: &DynamicImage, rng: &mut Rng2) -> DynamicImage {
             DynamicImage::ImageLumaA8(o)
         }
         other => other.clone(),
+    }
+}
+
+/// Deterministic adversarial pHash nudge.
+///
+/// Flips ~`target` pHash bits by nudging the closest low-frequency DCT
+/// coefficients across the median, then inverse-DCTs the resulting delta
+/// back to pixels and adds it to the image. Minimal, smooth, imperceptible
+/// — no brute-force noise, no retry loop. Basis: the median-binarization
+/// exploit (arXiv 2011.09473) and DCT-eigenvector attacks (Jain et al.,
+/// USENIX Sec '22; 99.9% black-box success).
+pub fn dct_flip(img: &DynamicImage, rng: &mut Rng2, target: u32) -> DynamicImage {
+    if target == 0 {
+        return img.clone();
+    }
+    let n = 32usize;
+    let down = crate::hashes::downscale_luma(img, n as u32);
+    let c0 = crate::hashes::dct_forward(&down, n);
+    let base_p = crate::hashes::phash_bits(&c0);
+
+    // low-freq 8x8 block (excl. DC): positions and values
+    let mut items: Vec<(usize, usize, f64)> = Vec::with_capacity(63);
+    for y in 0..8 {
+        for x in 0..8 {
+            if (x, y) != (0, 0) {
+                items.push((x, y, c0[y][x]));
+            }
+        }
+    }
+    let mut vals: Vec<f64> = items.iter().map(|i| i.2).collect();
+    vals.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let lo = vals[0];
+    let hi = vals[vals.len() - 1];
+    let med = vals[vals.len() / 2];
+    // margin large enough to dominate the median shift from a few flips
+    let margin = (1.0 + 0.04 * (hi - lo)).max(2.0);
+
+    // cheapest-to-flip first (closest to the median)
+    items.sort_by(|a, b| {
+        (a.2 - med)
+            .abs()
+            .partial_cmp(&(b.2 - med).abs())
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    let mut c2 = c0;
+    for &(x, y, _v) in items.iter().take((target as usize).saturating_add(4)) {
+        let cur = c2[y][x];
+        let target_val = if cur > med { med - margin } else { med + margin };
+        // tiny per-seed jitter: different seeds give different nudges
+        let jitter = rng.uniform(-1.0, 1.0) * margin * 0.05;
+        c2[y][x] = target_val + jitter;
+        if crate::hashes::hamming(base_p, crate::hashes::phash_bits(&c2)) >= target {
+            break;
+        }
+    }
+
+    let down2 = crate::hashes::dct_inverse(&c2, n);
+    let (w, h) = img.dimensions();
+    let src = img.to_rgb8();
+    let out = ImageBuffer::from_fn(w, h, |px, py| {
+        let fx = (f64::from(px) * (n as f64 - 1.0) / (f64::from(w.saturating_sub(1)).max(1.0)))
+            .clamp(0.0, (n - 1) as f64);
+        let fy = (f64::from(py) * (n as f64 - 1.0) / (f64::from(h.saturating_sub(1)).max(1.0)))
+            .clamp(0.0, (n - 1) as f64);
+        let x0 = fx.floor() as usize;
+        let y0 = fy.floor() as usize;
+        let x1 = (x0 + 1).min(n - 1);
+        let y1 = (y0 + 1).min(n - 1);
+        let wx = fx - x0 as f64;
+        let wy = fy - y0 as f64;
+        let d00 = down2[y0 * n + x0] - down[y0 * n + x0];
+        let d10 = down2[y0 * n + x1] - down[y0 * n + x1];
+        let d01 = down2[y1 * n + x0] - down[y1 * n + x0];
+        let d11 = down2[y1 * n + x1] - down[y1 * n + x1];
+        let d = d00 * (1.0 - wx) * (1.0 - wy)
+            + d10 * wx * (1.0 - wy)
+            + d01 * (1.0 - wx) * wy
+            + d11 * wx * wy;
+        let p = src.get_pixel(px, py).0;
+        let di = d.round() as i32;
+        Rgb([
+            (i32::from(p[0]) + di).clamp(0, 255) as u8,
+            (i32::from(p[1]) + di).clamp(0, 255) as u8,
+            (i32::from(p[2]) + di).clamp(0, 255) as u8,
+        ])
+    });
+    DynamicImage::ImageRgb8(out)
+}
+
+/// Decorrelate one color channel: blend its high-frequency detail (where the
+/// fixed sensor PRNU lives) toward fresh zero-mean-per-8x8 noise, destroying
+/// the sensor fingerprint while keeping low-pass content and local brightness.
+/// `new = (1-c)*pixel + c*blur + c*noise` (replaces a fraction `c` of the
+/// detail with noise).
+fn decorrelate_channel(
+    plane: &[f32],
+    w: usize,
+    h: usize,
+    c: f32,
+    amp: f64,
+    block: usize,
+    rng: &mut Rng2,
+) -> Vec<f32> {
+    let blur = box_blur_plane(plane, w, h, 2);
+    let sw = (w / block).max(1);
+    let sh = (h / block).max(1);
+    let mut noise = vec![0f32; w * h];
+    for by in 0..sh {
+        for bx in 0..sw {
+            let mut vals = vec![0f64; block * block];
+            for v in vals.iter_mut() {
+                *v = rng.uniform(-1.0, 1.0) * amp;
+            }
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            for i in 0..block * block {
+                let gx = (bx * block + i % block) as u32;
+                let gy = (by * block + i / block) as u32;
+                if gx < w as u32 && gy < h as u32 {
+                    noise[(gy as usize) * w + gx as usize] = (vals[i] - mean) as f32;
+                }
+            }
+        }
+    }
+    let mut out = vec![0f32; w * h];
+    for i in 0..w * h {
+        out[i] = (1.0 - c) * plane[i] + c * blur[i] + c * noise[i];
+    }
+    out
+}
+
+/// High-frequency PRNU counter-forensic: DE-CORRELATE the high-freq detail
+/// (where the fixed sensor signature / PRNU lives) toward fresh zero-mean
+/// noise — the template-free approximation of fingerprint cancellation — so
+/// the sensor fingerprint is destroyed while low-pass content and local
+/// brightness are preserved. `s` sets the decorrelation fraction (0.25..0.85).
+fn sensor_noise(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
+    let c = (0.25 + 0.6 * s).clamp(0.25, 0.85) as f32;
+    let amp = 2.0 + 9.0 * s;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let block = 8usize;
+    let mut de = |plane: &[f32]| decorrelate_channel(plane, w, h, c, amp, block, rng);
+    let mut de_rgb = |b: &image::RgbImage| -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let r: Vec<f32> = b.pixels().map(|p| f32::from(p[0])).collect();
+        let g: Vec<f32> = b.pixels().map(|p| f32::from(p[1])).collect();
+        let bl: Vec<f32> = b.pixels().map(|p| f32::from(p[2])).collect();
+        (de(&r), de(&g), de(&bl))
+    };
+    let put_rgb = |nr: &[f32], ng: &[f32], nb: &[f32]| -> image::RgbImage {
+        ImageBuffer::from_fn(w as u32, h as u32, |x, y| {
+            let i = (y as usize) * w + x as usize;
+            Rgb([
+                nr[i].clamp(0.0, 255.0) as u8,
+                ng[i].clamp(0.0, 255.0) as u8,
+                nb[i].clamp(0.0, 255.0) as u8,
+            ])
+        })
+    };
+    match img {
+        DynamicImage::ImageRgb8(b) => {
+            let (nr, ng, nb) = de_rgb(b);
+            DynamicImage::ImageRgb8(put_rgb(&nr, &ng, &nb))
+        }
+        DynamicImage::ImageRgba8(b) => {
+            let tmp = image::RgbImage::from_fn(w as u32, h as u32, |x, y| {
+                let p = b.get_pixel(x, y);
+                Rgb([p[0], p[1], p[2]])
+            });
+            let (nr, ng, nb) = de_rgb(&tmp);
+            let out = ImageBuffer::from_fn(w as u32, h as u32, |x, y| {
+                let i = (y as usize) * w + x as usize;
+                Rgba([
+                    nr[i].clamp(0.0, 255.0) as u8,
+                    ng[i].clamp(0.0, 255.0) as u8,
+                    nb[i].clamp(0.0, 255.0) as u8,
+                    b.get_pixel(x, y)[3],
+                ])
+            });
+            DynamicImage::ImageRgba8(out)
+        }
+        DynamicImage::ImageLuma8(b) => {
+            let l: Vec<f32> = b.pixels().map(|p| f32::from(p[0])).collect();
+            let nl = de(&l);
+            let out = ImageBuffer::from_fn(w as u32, h as u32, |x, y| {
+                let i = (y as usize) * w + x as usize;
+                image::Luma([nl[i].clamp(0.0, 255.0) as u8])
+            });
+            DynamicImage::ImageLuma8(out)
+        }
+        other => {
+            let (nr, ng, nb) = de_rgb(&other.to_rgb8());
+            DynamicImage::ImageRgb8(put_rgb(&nr, &ng, &nb))
+        }
+    }
+}
+
+/// ColourHash defense: a guaranteed-magnitude HUE ROTATION (shifts the hue
+/// histogram — the thing the 42-bit ColourHash measures) plus per-channel
+/// affine remaps (reshape per-channel distributions, nudge pHash + sat bins).
+/// Per-pixel luma is restored to the original afterward so the edit stays
+/// sub-perceptual (scaling RGB by a constant preserves hue + saturation).
+fn color_redist(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
+    // Guaranteed-magnitude hue rotation (random sign): a tiny random angle can
+    // be ~0°, so force at least ~25° so it reliably crosses the 60° hue bins.
+    let dir = if rng.uniform(0.0, 1.0) < 0.5 { -1.0 } else { 1.0 };
+    let mag = (25.0 + 35.0 * s) * (0.65 + 0.35 * rng.uniform(0.0, 1.0));
+    let angle = dir * mag;
+    let mut luts = [[0u8; 256]; 3];
+    for i in 0..3 {
+        let gain = 1.0 + rng.uniform(-1.0, 1.0) * (0.04 + 0.16 * s);
+        let off = rng.uniform(-1.0, 1.0) * (3.0 + 15.0 * s);
+        for (v, cell) in luts[i].iter_mut().enumerate() {
+            *cell = (v as f64 * gain + off).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    let rgb_in: image::RgbImage = match img {
+        DynamicImage::ImageRgb8(b) => b.clone(),
+        DynamicImage::ImageRgba8(b) => to_rgb_buf(b),
+        other => other.to_rgb8(),
+    };
+    let shaped = map_rgb(&hue_rotate(&rgb_in, angle), &luts);
+    // Restore per-pixel luma to the original so the hue shift doesn't read as
+    // a brightness change. Scaling RGB by a constant keeps hue + saturation.
+    let final_rgb = image::RgbImage::from_fn(shaped.width(), shaped.height(), |x, y| {
+        let o = rgb_in.get_pixel(x, y).0;
+        let p = shaped.get_pixel(x, y).0;
+        let pl = luma_of(p);
+        if pl < 1e-6 {
+            Rgb([o[0], o[1], o[2]])
+        } else {
+            let k = (luma_of(o) / pl).clamp(0.1, 10.0);
+            Rgb([
+                (f64::from(p[0]) * k).round().clamp(0.0, 255.0) as u8,
+                (f64::from(p[1]) * k).round().clamp(0.0, 255.0) as u8,
+                (f64::from(p[2]) * k).round().clamp(0.0, 255.0) as u8,
+            ])
+        }
+    });
+    match img {
+        DynamicImage::ImageRgba8(b) => {
+            let out = ImageBuffer::from_fn(b.width(), b.height(), |x, y| {
+                let c = final_rgb.get_pixel(x, y).0;
+                Rgba([c[0], c[1], c[2], b.get_pixel(x, y)[3]])
+            });
+            DynamicImage::ImageRgba8(out)
+        }
+        _ => DynamicImage::ImageRgb8(final_rgb),
+    }
+}
+
+fn luma_of(p: [u8; 3]) -> f64 {
+    // Match image::to_luma8 (SRGB_LUMA = [2126,7152,722]/10000, Rec.709) so the
+    // per-pixel luma restore restores exactly the luma that `downscale_luma`
+    // (which calls to_luma8) measures. Using Rec.601 weights here caused a
+    // visible low-freq drift on saturated images.
+    (2126.0 * f64::from(p[0]) + 7152.0 * f64::from(p[1]) + 722.0 * f64::from(p[2])) / 10000.0
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hashes;
+    use crate::rng::Rng2;
+    use image::{DynamicImage, ImageBuffer, Rgb};
+
+    fn test_img() -> DynamicImage {
+        let buf = ImageBuffer::from_fn(120, 90, |x, y| {
+            let v = ((x / 3 + y / 2) % 250) as u8;
+            Rgb([v, 255 - v, (x * y) as u8 % 251])
+        });
+        DynamicImage::ImageRgb8(buf)
+    }
+
+    fn low_freq_drift(a: &DynamicImage, b: &DynamicImage) -> f64 {
+        let pa = hashes::downscale_luma(a, 32);
+        let pb = hashes::downscale_luma(b, 32);
+        pa.iter().zip(pb.iter()).map(|(x, y)| (x - y).abs()).sum::<f64>() / pa.len() as f64
+    }
+
+    #[test]
+    fn dct_flip_moves_phash_and_stays_subtle() {
+        let img = test_img();
+        let base = hashes::hmeta(&img);
+        let mut rng = Rng2::new(Some(7));
+        let out = dct_flip(&img, &mut rng, 8);
+        let new = hashes::hmeta(&out);
+        // the nudge must actually move pHash
+        let d = hashes::hamming(base.p, new.p);
+        assert!(d >= 4, "pHash only moved {d} bits");
+        // ...but stay imperceptible in the low-frequency content
+        let drift = low_freq_drift(&img, &out);
+        assert!(drift < 12.0, "mean low-freq drift {drift} too large");
+    }
+
+    #[test]
+    fn dct_flip_deterministic_with_seed() {
+        let img = test_img();
+        let a = dct_flip(&img, &mut Rng2::new(Some(42)), 6);
+        let b = dct_flip(&img, &mut Rng2::new(Some(42)), 6);
+        assert_eq!(a.to_rgb8().to_vec(), b.to_rgb8().to_vec(), "same seed must reproduce bytes");
+    }
+
+    #[test]
+    fn sensor_noise_preserves_brightness() {
+        let img = test_img();
+        let base = hashes::hmeta(&img);
+        let mut rng = Rng2::new(Some(3));
+        let out = sensor_noise(&img, &mut rng, 0.5);
+        let new = hashes::hmeta(&out);
+        assert!(hashes::hamming(base.p, new.p) >= 1, "pHash unchanged");
+        // per-block zero-mean noise keeps the overall luma mean stable
+        let ma = hashes::downscale_luma(&img, 32).iter().sum::<f64>();
+        let mb = hashes::downscale_luma(&out, 32).iter().sum::<f64>();
+        assert!((ma - mb).abs() / 32.0 / 32.0 < 6.0, "luma mean shifted too far");
+    }
+
+    #[test]
+    fn color_redist_moves_phash() {
+        let img = test_img();
+        let base = hashes::hmeta(&img);
+        let mut rng = Rng2::new(Some(11));
+        let out = color_redist(&img, &mut rng, 0.5);
+        let new = hashes::hmeta(&out);
+        assert!(hashes::hamming(base.p, new.p) >= 2, "color_redist did not move pHash");
+    }
+
+    #[test]
+    fn color_redist_moves_colorhash() {
+        // The whole point of color_redist: reshape the color distribution so the
+        // 42-bit ColourHash (14 HSV bins) actually moves.
+        let img = test_img();
+        let base = hashes::hmeta(&img);
+        let mut rng = Rng2::new(Some(12));
+        let out = color_redist(&img, &mut rng, 0.5);
+        let new = hashes::hmeta(&out);
+        assert!(
+            hashes::hamming(base.c, new.c) >= 3,
+            "ColourHash only moved {} bits",
+            hashes::hamming(base.c, new.c)
+        );
+    }
+
+    #[test]
+    fn sensor_noise_decorrelates_and_keeps_low_freq() {
+        // Decorrelation must destroy the high-freq detail (PRNU) while keeping
+        // the low-pass content (mean brightness / large-scale structure).
+        let img = test_img();
+        let base_luma = hashes::downscale_luma(&img, 32);
+        let mut rng = Rng2::new(Some(13));
+        let out = sensor_noise(&img, &mut rng, 0.7);
+        assert_eq!(out.dimensions(), img.dimensions());
+        let out_luma = hashes::downscale_luma(&out, 32);
+        let drift = base_luma.iter().zip(out_luma.iter()).map(|(a, b)| (a - b).abs()).sum::<f64>()
+            / base_luma.len() as f64;
+        assert!(drift < 3.0, "sensor_noise shifted low-freq by {drift}");
+    }
+
+    #[test]
+    fn new_techniques_registered() {
+        assert!(ADV_ALL.contains(&"sensor_noise"));
+        assert!(ADV_ALL.contains(&"color_redist"));
+        assert!(ADV_TRANSFORM_NAMES.contains(&"sensor_noise"));
+        assert!(ADV_TRANSFORM_NAMES.contains(&"color_redist"));
     }
 }

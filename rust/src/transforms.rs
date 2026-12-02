@@ -213,7 +213,7 @@ pub(crate) fn color_jitter(img: &DynamicImage, rng: &mut Rng2, s: f64) -> Dynami
     }
 }
 
-fn to_rgb_buf(src: &image::RgbaImage) -> image::RgbImage {
+pub(crate) fn to_rgb_buf(src: &image::RgbaImage) -> image::RgbImage {
     ImageBuffer::from_fn(src.width(), src.height(), |x, y| {
         let p = src.get_pixel(x, y).0;
         Rgb([p[0], p[1], p[2]])
@@ -227,10 +227,55 @@ fn to_rgb_from_luma(src: &GrayImage) -> image::RgbImage {
     })
 }
 
-fn map_rgb(src: &image::RgbImage, luts: &[[u8; 256]; 3]) -> image::RgbImage {
+pub(crate) fn map_rgb(src: &image::RgbImage, luts: &[[u8; 256]; 3]) -> image::RgbImage {
     ImageBuffer::from_fn(src.width(), src.height(), |x, y| {
         let p = src.get_pixel(x, y).0;
         Rgb([luts[0][usize::from(p[0])], luts[1][usize::from(p[1])], luts[2][usize::from(p[2])]])
+    })
+}
+
+/// Rotate the hue of an RGB image by `angle` degrees. Directly shifts the hue
+/// histogram — the thing the 42-bit ColourHash actually measures — where a
+/// per-channel affine remap barely moves it.
+pub(crate) fn hue_rotate(src: &image::RgbImage, angle: f64) -> image::RgbImage {
+    ImageBuffer::from_fn(src.width(), src.height(), |x, y| {
+        let p = src.get_pixel(x, y).0;
+        let r = f64::from(p[0]) / 255.0;
+        let g = f64::from(p[1]) / 255.0;
+        let b = f64::from(p[2]) / 255.0;
+        let mx = r.max(g).max(b);
+        let mn = r.min(g).min(b);
+        let delta = mx - mn;
+        let (h0, s, v) = if delta == 0.0 {
+            (0.0, 0.0, mx)
+        } else {
+            let h = if mx == r {
+                ((g - b) / delta).rem_euclid(6.0) * 60.0
+            } else if mx == g {
+                ((b - r) / delta + 2.0) * 60.0
+            } else {
+                ((r - g) / delta + 4.0) * 60.0
+            };
+            (h, delta / mx, mx)
+        };
+        let h = (h0 + angle).rem_euclid(360.0);
+        let c = v * s;
+        let hp = h / 60.0;
+        let x = c * (1.0 - (hp.rem_euclid(2.0) - 1.0).abs());
+        let m = v - c;
+        let (r1, g1, b1) = match hp as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        Rgb([
+            ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+            ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+            ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ])
     })
 }
 
@@ -359,5 +404,33 @@ pub(crate) fn pixel_jitter(img: &DynamicImage, rng: &mut Rng2, s: f64) -> Dynami
         }
         // RGBA/LA/other: no-op in the Python engine too
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hue_rotate_shifts_red_to_green() {
+        // pure red -> rotate 120deg -> should be green-dominant
+        let img = ImageBuffer::from_fn(4, 4, |_, _| Rgb([255, 0, 0]));
+        let out = hue_rotate(&img, 120.0);
+        let p = out.get_pixel(0, 0).0;
+        // green channel should now be the max and far above red
+        assert!(p[1] > 200, "green={}", p[1]);
+        assert!(p[0] < 40, "red={}", p[0]);
+        assert!(p[2] < 40, "blue={}", p[2]);
+    }
+
+    #[test]
+    fn hue_rotate_zero_is_identity() {
+        let img = ImageBuffer::from_fn(4, 4, |_, _| Rgb([200, 120, 60]));
+        let out = hue_rotate(&img, 0.0);
+        let p = out.get_pixel(0, 0).0;
+        // within rounding tolerance
+        assert!((p[0] as i32 - 200).abs() <= 1);
+        assert!((p[1] as i32 - 120).abs() <= 1);
+        assert!((p[2] as i32 - 60).abs() <= 1);
     }
 }

@@ -12,6 +12,22 @@ pub struct Seg {
     pub tail: bool,
 }
 
+/// Detect a C2PA content-credentials manifest in the raw bytes.
+///
+/// C2PA stores its manifest as a JUMBF box whose type is `c2ma`
+/// (manifest store) containing `c2cl` (manifest) / `c2cs` (content
+/// signature). The ASCII box types are a reliable marker across
+/// JPEG/PNG/WebP/TIFF, so a byte scan finds the credentials without a
+/// full XMP parse. Detection only — the bytes are left untouched.
+#[must_use]
+pub fn has_c2pa(bytes: &[u8]) -> bool {
+    if bytes.len() < 4 {
+        return false;
+    }
+    let has = |n: &[u8]| bytes.windows(n.len()).any(|w| w == n);
+    has(b"c2ma") || has(b"c2cl") || has(b"c2cs")
+}
+
 /// Split JPEG bytes into segments. Returns None for non-JPEG input.
 #[must_use]
 pub fn jpeg_split(bytes: &[u8]) -> Option<Vec<Seg>> {
@@ -53,7 +69,6 @@ pub fn jpeg_split(bytes: &[u8]) -> Option<Vec<Seg>> {
             }
             let tail_end = if j + 1 < bytes.len() { j + 2 } else { bytes.len() };
             segs.push(Seg { marker: 0xda, data: bytes[i + 2..tail_end].to_vec(), tail: true });
-            i = tail_end;
             break;
         }
         let data = bytes[i + 4..i + 2 + len].to_vec();
@@ -348,5 +363,18 @@ mod tests {
         assert_eq!(&out[0..4], b"RIFF");
         assert_eq!(u32::from_le_bytes([out[4], out[5], out[6], out[7]]) as usize, out.len() - 8);
         assert!(webp_extract_exif(&out).is_some());
+    }
+
+    #[test]
+    fn c2pa_manifest_detected() {
+        // a real C2PA manifest box carries the ASCII type "c2ma"
+        let with = b"....c2ma\x00\x01fake-credentials....";
+        assert!(has_c2pa(with));
+        // "c2cs" (content signature) and "c2cl" (manifest) are also markers
+        assert!(has_c2pa(b"xxxx c2cs yyy"));
+        assert!(has_c2pa(b"xxxx c2cl yyy"));
+        // no manifest -> false
+        assert!(!has_c2pa(b"plain jpeg bytes, no credentials"));
+        assert!(!has_c2pa(b"c2")); // too short to contain a 4-byte box type
     }
 }
