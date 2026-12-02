@@ -10,6 +10,26 @@ EXIF metadata, timestamps, and file size.
 - **Strong**: slight grain; >=10 bits distance, safe margin.
 - Settings: per-transform toggles, strength, force JPEG/PNG/WebP,
   strip/keep/fake EXIF camera info, random file timestamps, byte padding.
+- **Advanced + tab** (locked to the preset's choice; editable in Custom):
+  - `aspect_stretch` - disproportionate 1-axis scaling: strongest black-box
+    pHash attack in the CCS'21 "Adversarial Robustness of Perceptual
+    Hashing" study.
+  - `affine_shear` / `freq_noise` / `vignette` - sub-pixel geometry and
+    low-frequency light changes: beat resampling-grid and noiseprint /
+    sensor-noise-residual forensics, mask PRNU.
+  - `lsb_random` - randomize lowest pixel bits (PNG/WebP pixel-identity checks).
+  - `qtable_fuzz` - fuzz the JPEG quantization tables (default-table
+    signature identifies encoder + settings).
+  - `double_compress` - re-encode once: file shows a real compression
+    history instead of a suspicious single generation.
+  - `deep_exif` - full camera EXIF (shutter/f-stop/ISO/lens/GPS via XMP,
+    needs fake meta; Pillow 13's EXIF GPS sub-IFD writer is broken, so GPS
+    travels as tiff:GPS* XMP which exiftool reads identically).
+  - `icc_srgb` - attach the standard sRGB ICC profile most real photos carry.
+  - `file_fuzz` - chunk reorder/extension + comment bytes: changes file
+    structure fingerprints while pixels stay identical.
+- Presets: Light adds no advanced tricks; Medium adds freq_noise; Strong
+  adds the scaling/fuzz set; Paranoid (CLI) enables everything.
 - Output: `<name>_cloaked.<ext>` into a `cloaked` folder next to each
   image (or one chosen output folder). Report shows old->new md5 and the
   a/d/p hash distances so you can see how far the copy drifted.
