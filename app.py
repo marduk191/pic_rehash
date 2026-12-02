@@ -861,15 +861,17 @@ def main():
 def _single_instance():
     pidfile = os.path.join(HERE, "app.pid")
     import subprocess
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flash
     try:
         if os.path.exists(pidfile):
             old = int(open(pidfile).read().strip())
             out = subprocess.run(
                 ["tasklist", "/fi", f"PID eq {old}"],
-                capture_output=True, text=True).stdout
+                capture_output=True, text=True,
+                creationflags=flags).stdout
             if "python" in out.lower():
                 subprocess.run(["taskkill", "/PID", str(old), "/F"],
-                               capture_output=True)
+                               capture_output=True, creationflags=flags)
     except (ValueError, OSError):
         pass
     try:
