@@ -18,8 +18,16 @@ REM ============================================================
 
 set "PYBASE=C:\Program Files\Python312"
 set "DIST=portable_app"
+REM  NeuralHash model sources (Apple model via the community ONNX mirror).
+set "NNURL=https://huggingface.co/spaces/akhaliq/AppleNeuralHash2ONNX/resolve/b8b8a365c2da6a8be3652177bb6760c14cba72fa"
 
-echo [1/5] Building release binary...
+REM  Hermetic portable python: a stray host PYTHONPATH/PYTHONHOME makes the
+REM  bundled interpreter import the WRONG site-packages (broken numpy/torch).
+set "PYTHONPATH="
+set "PYTHONHOME="
+set "PYTHONNOUSERSITE=1"
+
+echo [1/6] Building release binary...
 pushd rust
 cargo build --release
 if errorlevel 1 (
@@ -29,7 +37,7 @@ if errorlevel 1 (
 )
 popd
 
-echo [2/5] Portable Python + deps...
+echo [2/6] Portable Python + deps...
 if not exist "%DIST%\python\python.exe" (
     if not exist "%PYBASE%\python.exe" (
         echo ERROR: Base Python 3.12 not found at %PYBASE%.
@@ -61,23 +69,51 @@ if not exist "%DIST%\python\Lib\site-packages\torch\version.py" (
 )
 :after_python
 
-echo [3/5] Static files...
+echo [3/6] NeuralHash model data...
+if not exist "neuralhash\neuralhash_128x96_seed1.dat" (
+    echo   downloading seed file ...
+    curl -sL -o "neuralhash\neuralhash_128x96_seed1.dat" "%NNURL%/neuralhash_128x96_seed1.dat"
+    for %%A in ("neuralhash\neuralhash_128x96_seed1.dat") do if not "%%~zA"=="49280" (
+        echo ERROR: seed download bad - delete the file and retry.
+        exit /b 1
+    )
+)
+if not exist "neuralhash\nnhash_mobilenet3.pth" (
+    if not exist "neuralhash\model.onnx" (
+        echo   downloading model.onnx ...
+        curl -sL -o "neuralhash\model.onnx" "%NNURL%/model.onnx"
+        for %%A in ("neuralhash\model.onnx") do if not "%%~zA"=="7270764" (
+            echo ERROR: onnx download bad - delete the file and retry.
+            exit /b 1
+        )
+    )
+    echo   converting onnx to pytorch - needs the portable python ...
+    "%DIST%\python\python.exe" neuralhash\convert_onnx.py
+    if not exist "neuralhash\nnhash_mobilenet3.pth" (
+        echo ERROR: conversion failed - run: %DIST%\python\python.exe neuralhash\convert_onnx.py
+        exit /b 1
+    )
+)
+echo   model data ready.
+
+echo [4/6] Static files...
 xcopy /E /I /Y /Q neuralhash "%DIST%\neuralhash" >nul
 copy /Y piccloak.ico "%DIST%\" >nul
 copy /Y "dist\Start PicCloak.bat" "%DIST%\Start PicCloak.bat" >nul
 copy /Y "dist\README.md" "%DIST%\README.md" >nul
 echo   neuralhash + icon + launcher + README refreshed.
 
-echo [4/5] Updating binary...
+echo [5/6] Updating binary...
 copy /Y rust\target\release\piccloak.exe "%DIST%\" >nul
 
-echo [5/5] Verifying...
+echo [6/6] Verifying...
 set "OK=1"
 for %%f in (
     "%DIST%\piccloak.exe"
     "%DIST%\python\python.exe"
     "%DIST%\neuralhash\nnhash_break.py"
     "%DIST%\neuralhash\nnhash_mobilenet3.pth"
+    "%DIST%\neuralhash\neuralhash_128x96_seed1.dat"
     "%DIST%\Start PicCloak.bat"
     "%DIST%\README.md"
 ) do (

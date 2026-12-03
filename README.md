@@ -22,10 +22,13 @@ used for the Python install when present. Then one command:
 
 It builds the release binary, copies a standalone Python into
 `portable_app\python`, installs torch + onnx2pytorch + numpy + pillow into
-it, refreshes the static files, and ends with `All files present` /
-`Done. portable_app\ is distributable.` Everything it generates
-(`rust\target`, `portable_app`) is gitignored and fully rebuildable —
-deleting both and re-running the script is safe and complete.
+it, downloads the NeuralHash model data (`model.onnx` + seed file from the
+AppleNeuralHash2ONNX HuggingFace mirror, converted to `.pth` via
+`neuralhash\convert_onnx.py`), refreshes the static files, and ends with
+`All files present` / `Done. portable_app\ is distributable.` Everything it
+generates (`rust\target`, `portable_app`, the NeuralHash model files) is
+fully rebuildable — deleting them and re-running the script is safe and
+complete.
 
 Run the finished app: double-click `Start PicCloak.bat` — on a fresh clone
 it runs the build above for you first, then launches.
@@ -141,8 +144,13 @@ Python in `portable_app/python` (torch + onnx2pytorch + numpy + pillow).
 There is no system-python or venv dependency: `build_portable_app.bat`
 copies a standalone Python and installs those four packages into it.
 
-The model is `neuralhash/nnhash_mobilenet3.pth` (MobileNetV3, 128->96 bits);
-`neuralhash_128x96_seed1.dat` is the bit-projection seed.
+The build script fetches the model data: `build_portable_app.bat` downloads
+`model.onnx` + `neuralhash_128x96_seed1.dat` from the community
+AppleNeuralHash2ONNX HuggingFace mirror (files extracted from Apple's macOS
+Vision framework) and converts the onnx to `nnhash_mobilenet3.pth` with
+`neuralhash/convert_onnx.py` (torch + onnx2pytorch, both in the portable
+python). The seed is the 128-byte header + (96,128) float32 random-projection
+matrix (128-d features -> 96 bits); the model is MobileNetV3 at 360x360 input.
 
 ## Advanced techniques (advanced tab)
 - `aspect_stretch` - disproportionate 1-axis scaling: the strongest black-box
