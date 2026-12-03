@@ -36,6 +36,8 @@ fn print_usage() {
     println!("  --no-times           do not randomize mtime/atime");
     println!("  --no-steer           use the noisy pHash retry loop (skip DCT steering)");
     println!("  --seed N             deterministic run");
+    println!("  --nnhash             show the image's 96-bit Apple NeuralHash (torch helper)");
+    println!("  --nnhash-break       break the NeuralHash (PGD), write to --out or ./cloaked");
 }
 
 fn main() {
@@ -59,6 +61,8 @@ fn main() {
     let mut o = opts::default_opts("medium");
     let mut seed: Option<u64> = None;
     let mut probe_mode = false;
+    let mut nnhash_mode = false;
+    let mut nnhash_break_mode = false;
     let mut i = 0;
     while i < argv.len() {
         let a = argv[i].as_str();
@@ -100,6 +104,8 @@ fn main() {
             "--no-times" => o.times = false,
             "--no-steer" => o.steer = false,
             "--probe" => probe_mode = true,
+            "--nnhash" => nnhash_mode = true,
+            "--nnhash-break" => nnhash_break_mode = true,
             "--seed" => {
                 let v = val(&mut i, "--seed");
                 seed = Some(v.parse().unwrap_or_else(|_| {
@@ -137,6 +143,48 @@ fn main() {
                 Err(e) => {
                     eprintln!("ERR {}: {e}", p.display());
                     bad += 1;
+                }
+            }
+        }
+        std::process::exit(if bad > 0 { 1 } else { 0 });
+    }
+
+    // NeuralHash modes (short-circuit; use the torch helper in .venv).
+    if nnhash_mode || nnhash_break_mode {
+        if files.is_empty() {
+            eprintln!("no input files");
+            std::process::exit(2);
+        }
+        let mut bad = 0;
+        for p in &files {
+            let s = p.to_string_lossy().to_string();
+            if nnhash_mode {
+                let args = vec![s.clone(), "--hash-only".to_string()];
+                match piccloak::nnhash::run(&args) {
+                    Ok(h) => println!("{s:50} {h}"),
+                    Err(e) => {
+                        eprintln!("ERR {s}: {e}");
+                        bad += 1;
+                    }
+                }
+            } else {
+                let name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+                let dir = out_dir.clone().unwrap_or_else(|| {
+                    p.parent().unwrap_or(std::path::Path::new(".")).join("cloaked")
+                });
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    eprintln!("ERR {s}: cannot create {}: {e}", dir.display());
+                    bad += 1;
+                    continue;
+                }
+                let dst = dir.join(name);
+                let args = vec![s.clone(), dst.to_string_lossy().to_string()];
+                match piccloak::nnhash::run(&args) {
+                    Ok(o) => println!("{o}\n"),
+                    Err(e) => {
+                        eprintln!("ERR {s}: {e}");
+                        bad += 1;
+                    }
                 }
             }
         }

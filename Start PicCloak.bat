@@ -1,17 +1,23 @@
 @echo off
-rem PicCloak launcher - starts the GUI with no console window.
-rem Double-click: relaunches this file in a hidden console so you never see
-rem a command window. Set PICLOAK_BG=1 first to run visibly (debugging).
 setlocal
-if "%PICLOAK_BG%"=="" (
-    start "" /min powershell -NoProfile -Command "$env:PICLOAK_BG='1'; Start-Process -FilePath '%~f0' -WindowStyle Hidden"
-    exit /b
+cd /d "%~dp0"
+
+set "EXE=rust\target\release\piccloak.exe"
+
+if not exist "%EXE%" (
+    echo First run: building the Rust app (cargo build --release)...
+    where cargo >nul 2>nul
+    if errorlevel 1 (
+        echo ERROR: cargo not found on PATH. Install Rust from https://rustup.rs
+        pause
+        exit /b 1
+    )
+    cargo build --release
+    if errorlevel 1 (
+        echo ERROR: build failed.
+        pause
+        exit /b 1
+    )
 )
-rem PicCloak launcher - always runs the project venv
-set "VENV_PY=%~dp0.venv\Scripts\pythonw.exe"
-if not exist "%VENV_PY%" (
-    echo [PicCloak] venv missing - creating it...
-    py -3.12 -m venv "%~dp0.venv" || py -m venv "%~dp0.venv"
-    "%~dp0.venv\Scripts\python.exe" -m pip install pillow || uv pip install --python "%~dp0.venv\Scripts\python.exe" --offline pillow
-)
-start "" "%VENV_PY%" "%~dp0app.py"
+
+"%EXE%" %*

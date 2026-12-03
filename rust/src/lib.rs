@@ -11,6 +11,7 @@ pub mod process;
 pub mod rng;
 pub mod save;
 pub mod transforms;
+pub mod nnhash;
 
 pub use opts::{Opts, PRESETS, TRANSFORM_NAMES};
 pub use process::{Report, plan_dst, process_one};
