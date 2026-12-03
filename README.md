@@ -1,9 +1,9 @@
 # PicCloak
 
 Perturb images so their fingerprints stop matching the original: file hashes
-(MD5/SHA1/SHA256), perceptual hashes (a/d/pHash), EXIF metadata, timestamps,
-file size — and now Apple's 96-bit **NeuralHash** (a MobileNetV3 neural
-embedding that plain perceptual tools don't touch).
+(MD5/SHA1/SHA256), perceptual hashes (a/d/p/g/wHash, PDQ, BlockHash), EXIF
+metadata, timestamps, file size — and now Apple's 96-bit **NeuralHash** (a
+MobileNetV3 neural embedding that plain perceptual tools don't touch).
 
 The main app is a native single-binary **Rust** port (egui/eframe GUI +
 headless CLI) in `rust/`. One Python venv (`.venv`, torch) backs the
@@ -30,8 +30,38 @@ Double-click `Start PicCloak.bat`, or build + run it yourself:
     piccloak.exe --selftest          # offscreen GUI layout check
 
 Output: `<name>_cloaked.<ext>` into a `cloaked` folder next to each image,
-or one chosen `--out DIR`. The report shows old->new md5 and the a/d/p hash
-distances so you can see how far the copy drifted.
+or one chosen `--out DIR`. The report shows old->new md5 and the distances
+for all nine fingerprints (a/d/p/g/wHash, PDQ, BlockHash, ColorHash) so you
+can see how far the copy drifted.
+
+## Hashes this breaks
+
+**File hashes** — every run; `md5_changed` is a hard pass gate:
+- MD5, SHA-1, SHA-256 (re-encode + metadata strip + `qtable_fuzz`/`file_fuzz`).
+
+**Perceptual hashes** — the DCT steering loop (`hashes::max_luma_shortfall`)
+will not accept a result until *all seven* clear their floor, which scales
+with bit length (Medium's min_dist 6 means >=6 of 64 bits and >=24 of 256;
+Strong targets >=10). Distances from a real Medium run on a dashboard photo:
+- **pHash** (64b) — the classic DCT hash, imagehash/pyimgur sites. dP=14
+- **aHash** (64b) — average-hash dedupe. dA=7
+- **dHash** (64b) — gradient hash, imagehash pipelines. dD=6
+- **gHash** (64b) — gradient-magnitude DCT. dG=8
+- **wHash** (64b) — two-level Haar wavelet LL band. dW=8
+- **PDQ** (256b) — Meta's hash, TCAI/PhotoDNA-adjacent matching. dQ=32
+- **BlockHash** (256b) — Wikimedia's block-mean duplicate finder. dB=30
+
+**NOT broken** — deliberately or by scope:
+- **ColorHash** (42b, imghash/imagehash) — only `color_redist` ever moved
+  it; that transform was dropped from every preset because its hue rotation
+  plus per-channel LUTs repainted greys pink and skin olive (dC=1 now, so it
+  still matches). A site matching on color histogram can still find you.
+- Neural/semantic embeddings (CLIP, CNN vectors, Google/Tineye visual
+  similarity) — no hamming-distance trick helps there.
+- Real PhotoDNA — the official algorithm is proprietary; our PDQ is a
+  faithful approximation, not the detector itself.
+- Burned-in text (the "AI GENERATED" watermark) — OCR and humans still read it.
+- Apple NeuralHash — untouched by pixel ops; use `--nnhash-break` for it.
 
 ## NeuralHash (Apple)
 - `--nnhash` prints an image's 96-bit NeuralHash (fast, ~5s model load).
@@ -64,7 +94,8 @@ The model is `neuralhash/nnhash_mobilenet3.pth` (MobileNetV3, 128->96 bits);
   structure fingerprints while pixels stay identical.
 
 Presets: Light adds no advanced tricks; Medium adds freq_noise; Strong adds
-the scaling/fuzz set; Paranoid enables everything.
+the scaling/fuzz set; Paranoid enables everything except `color_redist` (see
+"Hashes this breaks" — it repaints colors and is manual-toggle only).
 
 ## Test
     cd rust && cargo test           # Rust engine tests (32)
