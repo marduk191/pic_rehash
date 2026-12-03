@@ -16,7 +16,9 @@ headless CLI) in `rust/`. The NeuralHash breaker runs on the bundled
 
 Prereqs on the build machine: **Rust** (`cargo` on PATH) and **Python 3.12**
 (or set `PYBASE` at the top of the script to wherever it lives); `uv` is
-used for the Python install when present. Then one command:
+used for the Python install when present. The Python packages that get
+installed into the bundled interpreter are listed in `requirements.txt`.
+Then one command:
 
     build_portable_app.bat
 

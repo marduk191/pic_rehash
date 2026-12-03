@@ -1,0 +1,14 @@
+# Packages the build script (build_portable_app.bat) installs into
+# portable_app\python - the ONLY Python the app ever runs (the NeuralHash
+# helper imports torch, onnx2pytorch, numpy, PIL). Do not pip-install these
+# system-wide; the build script does it hermetically.
+#
+# Prerequisites on the BUILD machine (installers, not pip):
+#   - Rust: cargo on PATH           https://rustup.rs
+#   - Python 3.12 at PYBASE         (path set at the top of the build script)
+#   - curl for Windows              (ships with Windows 10+)
+#   - optional: uv for faster installs
+torch
+numpy
+pillow
+onnx2pytorch
