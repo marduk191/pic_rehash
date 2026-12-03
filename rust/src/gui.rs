@@ -808,16 +808,39 @@ impl App {
     }
 }
 
+/// Loads the app icon (`piccloak.ico`) from the working directory, if present.
+///
+/// Returns an [`egui::IconData`], or `None` when the file is missing (eframe
+/// then falls back to its default window icon).
+fn load_icon() -> Option<egui::IconData> {
+    let path = std::path::Path::new("piccloak.ico");
+    if !path.exists() {
+        return None;
+    }
+    let img = image::open(path).ok()?;
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    Some(egui::IconData {
+        rgba: rgba.as_raw().to_vec(),
+        width: w,
+        height: h,
+    })
+}
+
 /// Launch the native window.
 ///
 /// # Errors
 /// Propagates eframe run errors as a string.
 pub fn run_gui(initial_files: Vec<PathBuf>) -> Result<(), String> {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1120.0, 820.0])
+        .with_min_inner_size([860.0, 560.0])
+        .with_title(WINDOW_TITLE);
+    if let Some(icon) = load_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
     let opts = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 820.0])
-            .with_min_inner_size([860.0, 560.0])
-            .with_title(WINDOW_TITLE),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
