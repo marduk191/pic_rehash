@@ -2,13 +2,14 @@
 //!
 //! The NeuralHash model is a MobileNetV3 (`neuralhash/nnhash_mobilenet3.pth`).
 //! Breaking it needs gradient-based optimization (PGD/Adam), which is a torch
-//! job — so we shell out to the project's `.venv` instead of embedding an ONNX
-//! runtime in Rust. The helper is `neuralhash/nnhash_break.py`.
+//! job — so we shell out to the portable Python in `portable_app/python`
+//! (built by `build_portable_app.bat`) instead of embedding an ONNX runtime in
+//! Rust. The helper is `neuralhash/nnhash_break.py`.
 
 use std::path::PathBuf;
 use std::process::Command;
 
-/// Locate the project root (the directory that contains `rust/` and `.venv/`).
+/// Locate the project root (the directory that contains `rust/` and `portable_app/`).
 ///
 /// The built exe lives at `<root>/rust/target/{release,debug}/piccloak`, so the
 /// root is three levels up from the exe's directory. `PICCLOAK_ROOT` overrides
@@ -33,7 +34,8 @@ fn project_root() -> Option<PathBuf> {
 ///    `<exe_dir>/neuralhash/nnhash_break.py`. This makes the shipped folder
 ///    self-contained and location-independent.
 /// 2. **Source tree**: the exe lives in `rust/target/{release,debug}/`, so it
-///    falls back to the project root's `.venv/` and `neuralhash/`.
+///    uses the project root's `portable_app/python/` — the dev and shipped
+///    apps run the SAME portable python (there is no project `.venv`).
 fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
     // Layout 1: distributable (exe + python/ + neuralhash/ in the same dir).
     if let Some(exe) = std::env::current_exe().ok() {
@@ -45,21 +47,21 @@ fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
             }
         }
     }
-    // Layout 2: source tree (exe in rust/target/{release,debug}/).
+    // Layout 2: source tree (exe in rust/target/{release,debug}/) — the
+    // project root's portable python, built by build_portable_app.bat.
     let root = project_root().ok_or_else(|| {
-        "cannot find project root (set PICCLOAK_ROOT to the directory containing rust/ and .venv/)"
+        "cannot find project root (set PICCLOAK_ROOT to the directory containing rust/ and portable_app/)"
             .to_string()
     })?;
-    let (python_dir, python_name) = if cfg!(windows) {
-        ("Scripts", "python.exe")
+    let python = if cfg!(windows) {
+        root.join("portable_app").join("python").join("python.exe")
     } else {
-        ("bin", "python3")
+        root.join("portable_app").join("python").join("bin").join("python3")
     };
-    let python = root.join(".venv").join(python_dir).join(python_name);
     let script = root.join("neuralhash").join("nnhash_break.py");
     if !python.exists() {
         return Err(format!(
-            "venv python not found at {}\n  install deps with:\n    uv pip install --python .venv/Scripts/python.exe torch onnx2pytorch numpy pillow",
+            "portable python not found at {}\n  build it first:\n    build_portable_app.bat",
             python.display()
         ));
     }

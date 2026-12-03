@@ -149,7 +149,7 @@ fn main() {
         std::process::exit(if bad > 0 { 1 } else { 0 });
     }
 
-    // NeuralHash modes (short-circuit; use the torch helper in .venv).
+    // NeuralHash modes (short-circuit; use the torch helper in portable_app/python).
     if nnhash_mode || nnhash_break_mode {
         if files.is_empty() {
             eprintln!("no input files");

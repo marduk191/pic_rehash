@@ -6,10 +6,28 @@ metadata, timestamps, file size — and now Apple's 96-bit **NeuralHash** (a
 MobileNetV3 neural embedding that plain perceptual tools don't touch).
 
 The main app is a native single-binary **Rust** port (egui/eframe GUI +
-headless CLI) in `rust/`. One Python venv (`.venv`, torch) backs the
-NeuralHash breaker — the only Python left in the project.
+headless CLI) in `rust/`. The NeuralHash breaker runs on the bundled
+**portable Python** in `portable_app/python` (torch, installed by
+`build_portable_app.bat`) — the only Python in the project.
 
 ![PicCloak GUI](docs/screenshot.png)
+
+## From a fresh clone (build everything)
+
+Prereqs on the build machine: **Rust** (`cargo` on PATH) and **Python 3.12**
+(or set `PYBASE` at the top of the script to wherever it lives); `uv` is
+used for the Python install when present. Then one command:
+
+    build_portable_app.bat
+
+It builds the release binary, copies a standalone Python into
+`portable_app\python`, installs torch + onnx2pytorch + numpy + pillow into
+it, refreshes the static files, and ends with `All files present` /
+`Done. portable_app\ is distributable.` Everything it generates
+(`rust\target`, `portable_app`) is gitignored and fully rebuildable —
+deleting both and re-running the script is safe and complete.
+
+Run the finished app: double-click `portable_app\Start PicCloak.bat`.
 
 ## Presets
 - **Light**: imperceptible; beats exact file-hash matching.
@@ -19,7 +37,8 @@ NeuralHash breaker — the only Python left in the project.
 - **Paranoid** (CLI): enables every advanced trick.
 
 ## Run (Rust main app)
-Double-click `Start PicCloak.bat`, or build + run it yourself:
+Double-click `portable_app\Start PicCloak.bat` (from the build above) for
+the GUI, or build + drive the CLI yourself:
 
     cd rust
     cargo build --release            # -> target\release\piccloak.exe
@@ -45,7 +64,8 @@ To check any result yourself: `piccloak.exe img.jpg --probe`, cloak, then
 `--probe` the `_cloaked` copy and read the distance footer.
 
 Fully offline: no network calls, no API keys, nothing leaves the machine
-(the NeuralHash breaker runs on the local `.venv` with a vendored model).
+(the NeuralHash breaker runs on the bundled portable Python with a vendored
+model).
 
 ## Hashes this breaks
 
@@ -115,10 +135,10 @@ compares is one PicCloak moves):
 - `--nnhash-break` runs a gradient attack (PGD/Adam) to flip the embedding's
   bits and writes the evasive copy to `--out` or `./cloaked` (~30-60s on CPU).
 
-Both shell out to `neuralhash/nnhash_break.py` in the `.venv` in this folder
-(torch + onnx2pytorch + numpy + pillow). To rebuild that venv from scratch:
-
-    uv pip install --python .venv\Scripts\python.exe torch onnx2pytorch numpy pillow
+Both shell out to `neuralhash/nnhash_break.py`, executed by the portable
+Python in `portable_app/python` (torch + onnx2pytorch + numpy + pillow).
+There is no system-python or venv dependency: `build_portable_app.bat`
+copies a standalone Python and installs those four packages into it.
 
 The model is `neuralhash/nnhash_mobilenet3.pth` (MobileNetV3, 128->96 bits);
 `neuralhash_128x96_seed1.dat` is the bit-projection seed.
