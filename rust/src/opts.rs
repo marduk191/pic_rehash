@@ -63,16 +63,20 @@ pub const PRESETS: [(&str, &[&str], f64, u32); 4] = [
 ];
 
 /// advanced techniques auto-enabled per preset
+///
+/// NOTE: `color_redist` is deliberately in NO preset — its ±25-60° hue
+/// rotation plus independent per-channel gain/offset LUTs repaint neutrals
+/// (grey walls go pink, skin goes olive) and users judged that to visibly
+/// destroy photos. It stays available as a manual toggle in custom mode.
 pub fn preset_adv(preset: &str) -> Vec<String> {
     let names: &[&str] = match preset {
         "light" => &[],
-        "medium" => &["freq_noise", "color_redist"],
+        "medium" => &["freq_noise"],
         "strong" => &[
             "aspect_stretch",
             "affine_shear",
             "freq_noise",
             "sensor_noise",
-            "color_redist",
             "photodna_edge",
             "qtable_fuzz",
             "file_fuzz",
@@ -80,7 +84,11 @@ pub fn preset_adv(preset: &str) -> Vec<String> {
         "paranoid" => &crate::adv::ADV_ALL,
         _ => &[],
     };
-    names.iter().map(|s| s.to_string()).collect()
+    names
+        .iter()
+        .filter(|n| **n != "color_redist")
+        .map(|s| s.to_string())
+        .collect()
 }
 
 /// Build opts for a preset label; unknown labels fall back to the
