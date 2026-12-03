@@ -127,13 +127,30 @@ pub fn selftest() -> Vec<String> {
     DRAWN.lock().map(|v| v.clone()).unwrap_or_default()
 }
 
+/// Which kind of job is in flight (drives the busy labels).
+#[derive(PartialEq, Clone, Copy, Default)]
+enum JobMode {
+    #[default]
+    Cloak,
+    NnHash,
+}
+
+/// What one finished job produced.
+enum JobResult {
+    /// Basic cloak (EXIF/dHash/pHash/metadata) — full report for the log.
+    Cloak(Report),
+    /// NeuralHash break — source, output path, and the helper's stdout.
+    NnHash(PathBuf, PathBuf, String),
+}
+
 #[derive(Default)]
 struct JobState {
     running: bool,
+    mode: JobMode,
     total: usize,
     done: usize,
     current: String,
-    rx: Option<Receiver<Result<Report, String>>>,
+    rx: Option<Receiver<Result<JobResult, String>>>,
     log: Vec<String>,
     results: Vec<(PathBuf, PathBuf)>,
 }
@@ -248,6 +265,11 @@ impl App {
         }
     }
 
+    /// Default output folder: `<binary_dir>\pics`.
+    fn default_out_dir() -> PathBuf {
+        crate::default_out_dir()
+    }
+
     fn run(&mut self, ctx: &egui::Context) {
         if self.files.is_empty() || self.job.running {
             return;
@@ -262,6 +284,7 @@ impl App {
         let files = self.files.clone();
         let (tx, rx) = mpsc::channel();
         self.job.running = true;
+        self.job.mode = JobMode::Cloak;
         self.job.total = files.len();
         self.job.done = 0;
         self.job.current.clear();
@@ -271,9 +294,7 @@ impl App {
         std::thread::spawn(move || {
             let mut rng_seed = seed;
             for src in files {
-                let dir = out_dir
-                    .clone()
-                    .unwrap_or_else(|| src.parent().unwrap_or(std::path::Path::new(".")).join("cloaked"));
+                let dir = out_dir.clone().unwrap_or_else(Self::default_out_dir);
                 let dst = match plan_dst(&src, &dir, &opts) {
                     Ok(d) => d,
                     Err(e) => {
@@ -286,7 +307,66 @@ impl App {
                 if seed.is_none() {
                     rng_seed = None;
                 }
-                let _ = tx.send(r.map_err(|e| format!("{}: {e}", src.display())));
+                let _ = tx.send(
+                r.map(JobResult::Cloak)
+                    .map_err(|e| format!("{}: {e}", src.display())),
+            );
+            }
+        });
+        let c = ctx.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            c.request_repaint();
+        });
+    }
+
+    /// Run the NeuralHash break (torch PGD) on every selected image, one file
+    /// per background thread, feeding progress back through the same job state.
+    fn run_nnhash(&mut self, ctx: &egui::Context) {
+        if self.files.is_empty() || self.job.running {
+            return;
+        }
+        let out_dir = if self.out_dir.trim().is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(self.out_dir.trim()))
+        };
+        let files = self.files.clone();
+        let (tx, rx) = mpsc::channel();
+        self.job.running = true;
+        self.job.mode = JobMode::NnHash;
+        self.job.total = files.len();
+        self.job.done = 0;
+        self.job.current.clear();
+        self.job.log.clear();
+        self.job.results.clear();
+        self.job.rx = Some(rx);
+        std::thread::spawn(move || {
+            for src in files {
+                let name = src
+                    .file_name()
+                    .map(|n| n.to_os_string())
+                    .unwrap_or_default();
+                let dir = out_dir.clone().unwrap_or_else(Self::default_out_dir);
+                if let Err(e) = std::fs::create_dir_all(&dir) {
+                    let _ = tx.send(Err(format!(
+                        "{}: cannot create {}: {e}",
+                        src.display(),
+                        dir.display()
+                    )));
+                    continue;
+                }
+                let dst = dir.join(&name);
+                let s = src.to_string_lossy().to_string();
+                let args = vec![s, dst.to_string_lossy().to_string()];
+                match crate::nnhash::run(&args) {
+                    Ok(o) => {
+                        let _ = tx.send(Ok(JobResult::NnHash(src.clone(), dst, o)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("{}: {e}", src.display())));
+                    }
+                }
             }
         });
         let c = ctx.clone();
@@ -303,7 +383,7 @@ impl App {
         let Some(rx) = &self.job.rx else { return };
         loop {
             match rx.try_recv() {
-                Ok(Ok(rep)) => {
+                Ok(Ok(JobResult::Cloak(rep))) => {
                     self.job.done += 1;
                     self.job.current = rep.dst.display().to_string();
                     self.job.results.push((rep.src.clone(), rep.dst.clone()));
@@ -326,6 +406,15 @@ impl App {
                         rep.c2pa,
                         rep.tries,
                     ));
+                }
+                Ok(Ok(JobResult::NnHash(src, dst, msg))) => {
+                    self.job.done += 1;
+                    self.job.current = dst.display().to_string();
+                    self.job.results.push((src.clone(), dst.clone()));
+                    self.pending_preview = Some((src.clone(), dst.clone()));
+                    for line in msg.lines() {
+                        self.job.log.push(format!("NN {line}"));
+                    }
                 }
                 Ok(Err(msg)) => {
                     self.job.done += 1;
@@ -528,12 +617,14 @@ impl App {
                     .show_inside(ui, |ui| {
                         note_drawn("button:cloak");
                         let busy = self.job.running;
+                        let cloak_busy = busy && self.job.mode == JobMode::Cloak;
+                        let nn_busy = busy && self.job.mode == JobMode::NnHash;
                         ui.add_enabled_ui(!busy && !self.files.is_empty(), |ui| {
                             if ui
                                 .add_sized(
                                     Vec2::new(ui.available_width(), 42.0),
                                     egui::Button::new(
-                                        egui::RichText::new(if busy { "Cloaking..." } else { "Cloak!" })
+                                        egui::RichText::new(if cloak_busy { "Cloaking..." } else { "Cloak!" })
                                             .strong()
                                             .size(16.0)
                                             .color(Color32::WHITE),
@@ -544,6 +635,28 @@ impl App {
                                 .clicked()
                             {
                                 self.run(ctx);
+                            }
+                            ui.add_space(6.0);
+                            note_drawn("button:nnhash");
+                            if ui
+                                .add_sized(
+                                    Vec2::new(ui.available_width(), 38.0),
+                                    egui::Button::new(
+                                        egui::RichText::new(if nn_busy {
+                                            "Breaking NeuralHash..."
+                                        } else {
+                                            "Break NeuralHash (PGD)"
+                                        })
+                                            .strong()
+                                            .size(14.0)
+                                            .color(Color32::WHITE),
+                                    )
+                                    .fill(Color32::from_rgb(74, 124, 186))
+                                    .corner_radius(12.0),
+                                )
+                                .clicked()
+                            {
+                                self.run_nnhash(ctx);
                             }
                         });
                     });
@@ -668,7 +781,7 @@ impl App {
                                 ui.label("folder");
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.out_dir)
-                                        .hint_text("cloaked/ next to image")
+                                        .hint_text("pics/ next to the app")
                                         .desired_width(150.0),
                                 );
                                 if ui.button("...").clicked() {

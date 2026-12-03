@@ -25,8 +25,27 @@ fn project_root() -> Option<PathBuf> {
     (p.join("rust").exists() || p.join("neuralhash").exists()).then_some(p)
 }
 
-/// Find the venv interpreter + helper script, with a useful error if missing.
+/// Find the interpreter + helper script, with a useful error if missing.
+///
+/// Two layouts are supported, tried in order:
+/// 1. **Distributable** (`usable_app/`): the exe sits next to `python/` and
+///    `neuralhash/`, so it looks for `<exe_dir>/python/python.exe` and
+///    `<exe_dir>/neuralhash/nnhash_break.py`. This makes the shipped folder
+///    self-contained and location-independent.
+/// 2. **Source tree**: the exe lives in `rust/target/{release,debug}/`, so it
+///    falls back to the project root's `.venv/` and `neuralhash/`.
 fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
+    // Layout 1: distributable (exe + python/ + neuralhash/ in the same dir).
+    if let Some(exe) = std::env::current_exe().ok() {
+        if let Some(dir) = exe.parent() {
+            let python = dir.join("python").join("python.exe");
+            let script = dir.join("neuralhash").join("nnhash_break.py");
+            if python.exists() && script.exists() {
+                return Ok((python, script));
+            }
+        }
+    }
+    // Layout 2: source tree (exe in rust/target/{release,debug}/).
     let root = project_root().ok_or_else(|| {
         "cannot find project root (set PICCLOAK_ROOT to the directory containing rust/ and .venv/)"
             .to_string()
@@ -52,13 +71,17 @@ fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
 
 /// Run the torch helper with the given CLI args and return its stdout.
 ///
-/// `PYTHONPATH` is cleared so the host environment's venv can't leak in.
+/// `PYTHONPATH`/`PYTHONHOME` are cleared and `PYTHONNOUSERSITE=1` is set so the
+/// host environment's venv or the user's global site-packages can't leak in —
+/// the helper must resolve torch from its own bundled/virtual site-packages.
 pub fn run(args: &[String]) -> Result<String, String> {
     let (python, script) = helper_paths()?;
     let out = Command::new(&python)
         .arg(&script)
         .args(args)
         .env_remove("PYTHONPATH")
+        .env_remove("PYTHONHOME")
+        .env("PYTHONNOUSERSITE", "1")
         .output()
         .map_err(|e| format!("failed to launch torch helper: {e}"))?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();

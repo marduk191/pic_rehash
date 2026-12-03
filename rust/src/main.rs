@@ -7,7 +7,7 @@
 //!   piccloak IMG... [options]      headless batch cloak
 //!
 //! Options:
-//!   --out DIR          output folder (default: "cloaked" next to each image)
+//!   --out DIR          output folder (default: <binary_dir>\pics)
 //!   --preset NAME      light | medium | strong | paranoid (default medium)
 //!   --strength S       0.05..=1.0 perturbation strength
 //!   --min-dist N       target pHash hamming distance (0..16)
@@ -25,7 +25,7 @@ fn print_usage() {
     println!("PicCloak — image hash & fingerprint cloak");
     println!();
     println!("usage: piccloak [images...] [options]     (no images = GUI)");
-    println!("  --out DIR            output folder (default: ./cloaked next to image)");
+    println!("  --out DIR            output folder (default: <binary_dir>\\pics)");
     println!("  --preset NAME        light | medium | strong | paranoid");
     println!("  --strength S         0.05..=1.0 (preset default)");
     println!("  --min-dist N         target pHash distance (0..16)");
@@ -37,7 +37,7 @@ fn print_usage() {
     println!("  --no-steer           use the noisy pHash retry loop (skip DCT steering)");
     println!("  --seed N             deterministic run");
     println!("  --nnhash             show the image's 96-bit Apple NeuralHash (torch helper)");
-    println!("  --nnhash-break       break the NeuralHash (PGD), write to --out or ./cloaked");
+    println!("  --nnhash-break       break the NeuralHash (PGD), write to --out or <binary_dir>\\pics");
 }
 
 fn main() {
@@ -169,9 +169,7 @@ fn main() {
                 }
             } else {
                 let name = p.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-                let dir = out_dir.clone().unwrap_or_else(|| {
-                    p.parent().unwrap_or(std::path::Path::new(".")).join("cloaked")
-                });
+                let dir = out_dir.clone().unwrap_or_else(|| piccloak::default_out_dir());
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     eprintln!("ERR {s}: cannot create {}: {e}", dir.display());
                     bad += 1;
@@ -216,9 +214,7 @@ fn main() {
 
     let mut failed = 0;
     for src in &files {
-        let dir = out_dir
-            .clone()
-            .unwrap_or_else(|| src.parent().unwrap_or(std::path::Path::new(".")).join("cloaked"));
+        let dir = out_dir.clone().unwrap_or_else(|| piccloak::default_out_dir());
         let dst = match plan_dst(src, &dir, &o) {
             Ok(d) => d,
             Err(e) => {
