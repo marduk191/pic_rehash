@@ -1,4 +1,4 @@
-//! eframe GUI for PicCloak — mirrors the tkinter app's controls:
+//! eframe GUI for PicCloak — the cloak controls:
 //! presets, basic transforms, advanced techniques, strength/min-dist,
 //! format/metadata, output dir, file queue, background worker, results.
 //!
