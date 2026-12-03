@@ -3,4 +3,4 @@ __pycache__/
 scratch/
 cloaked/
 *.pyc
-usable_app/
+portable_app/

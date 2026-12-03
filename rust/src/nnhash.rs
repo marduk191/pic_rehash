@@ -28,7 +28,7 @@ fn project_root() -> Option<PathBuf> {
 /// Find the interpreter + helper script, with a useful error if missing.
 ///
 /// Two layouts are supported, tried in order:
-/// 1. **Distributable** (`usable_app/`): the exe sits next to `python/` and
+/// 1. **Distributable** (`portable_app/`): the exe sits next to `python/` and
 ///    `neuralhash/`, so it looks for `<exe_dir>/python/python.exe` and
 ///    `<exe_dir>/neuralhash/nnhash_break.py`. This makes the shipped folder
 ///    self-contained and location-independent.

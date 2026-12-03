@@ -19,7 +19,7 @@ The Rust app became the main app (the Python/tkinter prototype was removed).
 - GUI: Break NeuralHash button; all output saved to `<binary_dir>/pics`
 - GUI: custom PicCloak window icon; modern two-pane dark layout with
   before/after preview and queue thumbnails
-- Self-contained dist build: `build_usable_app.bat` produces `usable_app/`
+- Self-contained dist build: `build_portable_app.bat` produces `portable_app/`
   (exe + launcher + bundled Python + neuralhash assets) — no installation
 
 ### Fixed

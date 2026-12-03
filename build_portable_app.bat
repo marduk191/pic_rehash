@@ -3,20 +3,20 @@ setlocal
 cd /d "%~dp0"
 
 REM ============================================================
-REM  build_usable_app.bat - (re)build the distributable folder
+REM  build_portable_app.bat - (re)build the distributable folder
 REM
 REM  After any code change, run this. It rebuilds the Rust app and
-REM  refreshes usable_app\ so the folder stays distributable.
+REM  refreshes portable_app\ so the folder stays distributable.
 REM
 REM  First run is slow (~1-2 min): it copies a standalone Python +
-REM  torch (~700 MB) into usable_app\python. Later runs are fast
+REM  torch (~700 MB) into portable_app\python. Later runs are fast
 REM  (binary rebuild + copy only).
 REM
 REM  Config: adjust PYBASE below if your base Python is elsewhere.
 REM ============================================================
 
 set "PYBASE=C:\Program Files\Python312"
-set "DIST=usable_app"
+set "DIST=portable_app"
 
 echo [1/5] Building release binary...
 pushd rust
