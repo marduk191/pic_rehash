@@ -40,21 +40,23 @@ if not exist "%DIST%\python\python.exe" (
     call :build_python
 )
 if exist "%DIST%\python\Lib\site-packages\torch\version.py" (
-    echo   torch already present - skipping install.
-    goto :after_python
+    if exist "%DIST%\python\Lib\site-packages\onnx2pytorch" (
+        echo   torch + onnx2pytorch already present - skipping install.
+        goto :after_python
+    )
 )
-echo   Installing torch + numpy + pillow into the bundled Python...
+echo   Installing torch + numpy + pillow + onnx2pytorch into the bundled Python...
 where uv >nul 2>nul
 if errorlevel 1 (
-    "%DIST%\python\python.exe" -m pip install --disable-pip-version-check torch numpy pillow
+    "%DIST%\python\python.exe" -m pip install --disable-pip-version-check torch numpy pillow onnx2pytorch
 ) else (
-    uv pip install --offline --python "%DIST%\python\python.exe" torch numpy pillow 2>nul
-    if errorlevel 1 uv pip install --python "%DIST%\python\python.exe" torch numpy pillow
+    uv pip install --offline --python "%DIST%\python\python.exe" torch numpy pillow onnx2pytorch 2>nul
+    if errorlevel 1 uv pip install --python "%DIST%\python\python.exe" torch numpy pillow onnx2pytorch
 )
 if not exist "%DIST%\python\Lib\site-packages\torch\version.py" (
     echo ERROR: torch could not be installed into %DIST%\python.
     echo        Check network, or install manually:
-    echo          %DIST%\python\python.exe -m pip install torch numpy pillow
+    echo          %DIST%\python\python.exe -m pip install torch numpy pillow onnx2pytorch
     exit /b 1
 )
 :after_python
