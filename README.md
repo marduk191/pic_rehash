@@ -34,6 +34,17 @@ or one chosen `--out DIR`. The report shows old->new md5 and the distances
 for all nine fingerprints (a/d/p/g/wHash, PDQ, BlockHash, ColorHash) so you
 can see how far the copy drifted.
 
+Formats: JPEG, PNG, WebP, TIFF and BMP input are accepted; output keeps the
+source format (PNG fallback for anything exotic).
+
+Reproducible: a fixed `--seed` (or the GUI seed field) reproduces identical
+bytes — there is a test for it; blank seed varies the cloak per file.
+To check any result yourself: `piccloak.exe img.jpg --probe`, cloak, then
+`--probe` the `_cloaked` copy and read the distance footer.
+
+Fully offline: no network calls, no API keys, nothing leaves the machine
+(the NeuralHash breaker runs on the local `.venv` with a vendored model).
+
 ## Hashes this breaks
 
 **File hashes** — every run; `md5_changed` is a hard pass gate:
