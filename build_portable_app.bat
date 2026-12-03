@@ -8,9 +8,10 @@ REM
 REM  After any code change, run this. It rebuilds the Rust app and
 REM  refreshes portable_app\ so the folder stays distributable.
 REM
-REM  First run is slow (~1-2 min): it copies a standalone Python +
-REM  torch (~700 MB) into portable_app\python. Later runs are fast
-REM  (binary rebuild + copy only).
+REM  First run is slow: it copies a standalone Python into
+REM  portable_app\python and installs torch/numpy/pillow into it
+REM  (uv if present, pip otherwise). Later runs are fast - everything
+REM  is skipped when already present. The project .venv is NOT needed.
 REM
 REM  Config: adjust PYBASE below if your base Python is elsewhere.
 REM ============================================================
@@ -28,33 +29,42 @@ if errorlevel 1 (
 )
 popd
 
-echo [2/5] Standalone Python + torch...
-if exist "%DIST%\python\python.exe" (
-    echo   Already present - skipping copy.
+echo [2/5] Portable Python + deps...
+if not exist "%DIST%\python\python.exe" (
+    if not exist "%PYBASE%\python.exe" (
+        echo ERROR: Base Python 3.12 not found at %PYBASE%.
+        echo        Install it, or set PYBASE at the top of this script.
+        exit /b 1
+    )
+    echo   First-time copy of standalone Python from %PYBASE% ...
+    call :build_python
+)
+if exist "%DIST%\python\Lib\site-packages\torch\version.py" (
+    echo   torch already present - skipping install.
     goto :after_python
 )
-if not exist "%PYBASE%\python.exe" (
-    echo ERROR: Base Python not found at %PYBASE%.
-    echo        Adjust PYBASE at the top, or copy a standalone Python
-    echo        into %DIST%\python manually.
+echo   Installing torch + numpy + pillow into the bundled Python...
+where uv >nul 2>nul
+if errorlevel 1 (
+    "%DIST%\python\python.exe" -m pip install --disable-pip-version-check torch numpy pillow
+) else (
+    uv pip install --offline --python "%DIST%\python\python.exe" torch numpy pillow 2>nul
+    if errorlevel 1 uv pip install --python "%DIST%\python\python.exe" torch numpy pillow
+)
+if not exist "%DIST%\python\Lib\site-packages\torch\version.py" (
+    echo ERROR: torch could not be installed into %DIST%\python.
+    echo        Check network, or install manually:
+    echo          %DIST%\python\python.exe -m pip install torch numpy pillow
     exit /b 1
 )
-echo   First-time copy - about 700 MB, roughly 1 minute...
-call :build_python
 :after_python
 
 echo [3/5] Static files...
-if not exist "%DIST%\neuralhash" (
-    xcopy /E /I /Y /Q neuralhash "%DIST%\neuralhash" >nul
-    echo   neuralhash copied.
-)
-if not exist "%DIST%\piccloak.ico" (
-    copy /Y piccloak.ico "%DIST%\" >nul
-    echo   icon copied.
-)
+xcopy /E /I /Y /Q neuralhash "%DIST%\neuralhash" >nul
+copy /Y piccloak.ico "%DIST%\" >nul
 copy /Y "dist\Start PicCloak.bat" "%DIST%\Start PicCloak.bat" >nul
 copy /Y "dist\README.md" "%DIST%\README.md" >nul
-echo   launcher + README refreshed.
+echo   neuralhash + icon + launcher + README refreshed.
 
 echo [4/5] Updating binary...
 copy /Y rust\target\release\piccloak.exe "%DIST%\" >nul
@@ -99,6 +109,4 @@ echo   Copying DLLs (C extensions)...
 xcopy /E /I /Y /Q "%PYBASE%\DLLs" "%DIST%\python\DLLs" >nul
 echo   Copying standard library...
 xcopy /E /I /Y /Q "%PYBASE%\Lib" "%DIST%\python\Lib" >nul
-echo   Copying site-packages (torch)...
-xcopy /E /I /Y /Q .venv\Lib\site-packages "%DIST%\python\Lib\site-packages" >nul
 goto :eof
