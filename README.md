@@ -27,7 +27,8 @@ it, refreshes the static files, and ends with `All files present` /
 (`rust\target`, `portable_app`) is gitignored and fully rebuildable —
 deleting both and re-running the script is safe and complete.
 
-Run the finished app: double-click `portable_app\Start PicCloak.bat`.
+Run the finished app: double-click `Start PicCloak.bat` — on a fresh clone
+it runs the build above for you first, then launches.
 
 ## Presets
 - **Light**: imperceptible; beats exact file-hash matching.
@@ -37,8 +38,8 @@ Run the finished app: double-click `portable_app\Start PicCloak.bat`.
 - **Paranoid** (CLI): enables every advanced trick.
 
 ## Run (Rust main app)
-Double-click `portable_app\Start PicCloak.bat` (from the build above) for
-the GUI, or build + drive the CLI yourself:
+Double-click `Start PicCloak.bat` (builds from scratch on first run, then
+launches the GUI from `portable_app`), or build + drive the CLI yourself:
 
     cd rust
     cargo build --release            # -> target\release\piccloak.exe

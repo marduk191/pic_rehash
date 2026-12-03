@@ -2,22 +2,15 @@
 setlocal
 cd /d "%~dp0"
 
-set "EXE=rust\target\release\piccloak.exe"
-
-if not exist "%EXE%" (
-    echo First run: building the Rust app with cargo build --release ...
-    where cargo >nul 2>nul
+if not exist "portable_app\piccloak.exe" (
+    echo First run: building everything from scratch - a few minutes ...
+    echo   needs: cargo on PATH, Python 3.12 at PYBASE - see README.md
+    call build_portable_app.bat
     if errorlevel 1 (
-        echo ERROR: cargo not found on PATH. Install Rust from https://rustup.rs
-        pause
-        exit /b 1
-    )
-    cargo build --release
-    if errorlevel 1 (
-        echo ERROR: build failed.
+        echo ERROR: build failed - see messages above.
         pause
         exit /b 1
     )
 )
 
-"%EXE%" %*
+call "portable_app\Start PicCloak.bat" %*
