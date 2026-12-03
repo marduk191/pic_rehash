@@ -9,6 +9,8 @@ The main app is a native single-binary **Rust** port (egui/eframe GUI +
 headless CLI) in `rust/`. One Python venv (`.venv`, torch) backs the
 NeuralHash breaker — the only Python left in the project.
 
+![PicCloak GUI](docs/screenshot.png)
+
 ## Presets
 - **Light**: imperceptible; beats exact file-hash matching.
 - **Medium**: near-invisible; also breaks perceptual-hash matching
@@ -151,3 +153,8 @@ the scaling/fuzz set; Paranoid enables everything except `color_redist` (see
   `--nnhash-break` is the dedicated answer for the NeuralHash detector.
 - `Fake camera info` writes plausible Make/Model/DateTime EXIF so a
   stripped-image check does not stand out.
+
+## License & changelog
+
+Released under the Apache License 2.0 — see [LICENSE](LICENSE).
+Release history lives in [CHANGELOG.md](CHANGELOG.md).
