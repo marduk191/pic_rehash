@@ -5,7 +5,7 @@ cd /d "%~dp0"
 set "EXE=rust\target\release\piccloak.exe"
 
 if not exist "%EXE%" (
-    echo First run: building the Rust app (cargo build --release)...
+    echo First run: building the Rust app with cargo build --release ...
     where cargo >nul 2>nul
     if errorlevel 1 (
         echo ERROR: cargo not found on PATH. Install Rust from https://rustup.rs
