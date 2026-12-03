@@ -63,6 +63,40 @@ Strong targets >=10). Distances from a real Medium run on a dashboard photo:
 - Burned-in text (the "AI GENERATED" watermark) — OCR and humans still read it.
 - Apple NeuralHash — untouched by pixel ops; use `--nnhash-break` for it.
 
+## Sites this covers
+
+Map of who consumes the broken hashes (covers = the fingerprint that site
+compares is one PicCloak moves):
+
+**Covered by the presets (no flags needed):**
+- **Facebook / Instagram / Messenger / WhatsApp** content matching — Meta
+  open-sourced PDQ and runs hash blocklists (ThreatExchange/TCAI) on it. dQ.
+- **Wikimedia Commons** duplicate finder — BlockHash via CommonsMachinery. dB.
+- **Any upload/CDN checksum dedupe** — re-uploading the same bytes returns the
+  same asset (Telegram uploads carry an MD5 checksum and documents can be
+  looked up by SHA-256, so cloaked bytes land as a fresh file). md5_changed.
+- **imagehash-style dedupe pipelines** — the a/d/p/g/wHash family is what
+  repost bots, meme/marketplace/NFT duplicate checkers, forum and chat-bot
+  dedupe (and Reddit thumbnail dedupe tooling) actually run on. dP/dA/dD/dG/dW.
+
+**Covered only when you turn the extra on:**
+- **Apple Messages image scanning** on iPhone/Mac — 96-bit NeuralHash; needs
+  `--nnhash-break` (see below), pixel ops alone don't touch it.
+- **Forensic "is this edited / AI" checkers** (FotoForensics-style ELA,
+  EXIF inspectors) — `double_compress`, `qtable_fuzz`, `deep_exif`, `icc_srgb`
+  and `freq_noise` defeat single-generation compression traces, stock JPEG
+  quant tables, and absent camera metadata.
+
+**NOT covered (deep-learning matching — cloaking doesn't fool these):**
+- **Google Lens / Google reverse image, Bing Visual, Yandex Images** — CNN
+  embeddings, not hamming hashes.
+- **TinEye** — proprietary multi-feature index.
+- **Reddit similar-posts (DeepMatch) and X/Twitter similar images
+  (DeepNgram)** — neural embeddings per their engineering posts.
+- **NSFW/SafeSearch-type classifiers** — they classify content, not hashes;
+  cloaking may flip a borderline score but that is not what it targets.
+- **Real PhotoDNA** — proprietary; PDQ is the closest public stand-in.
+
 ## NeuralHash (Apple)
 - `--nnhash` prints an image's 96-bit NeuralHash (fast, ~5s model load).
 - `--nnhash-break` runs a gradient attack (PGD/Adam) to flip the embedding's
