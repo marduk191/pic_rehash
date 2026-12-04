@@ -5,7 +5,7 @@ cloaked/
 *.pyc
 portable_app/
 # NeuralHash model data — fetched + converted by build_portable_app.bat
-# from the AppleNeuralHash2ONNX HuggingFace mirror (see neuralhash/README note)
+# from the AppleNeuralHash2ONNX HuggingFace mirror (see README.md, NeuralHash section)
 neuralhash/nnhash_mobilenet3.pth
 neuralhash/neuralhash_128x96_seed1.dat
 neuralhash/model.onnx

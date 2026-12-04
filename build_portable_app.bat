@@ -9,9 +9,9 @@ REM  After any code change, run this. It rebuilds the Rust app and
 REM  refreshes portable_app\ so the folder stays distributable.
 REM
 REM  First run is slow: it copies a standalone Python into
-REM  portable_app\python and installs torch/numpy/pillow into it
-REM  (uv if present, pip otherwise). Later runs are fast - everything
-REM  is skipped when already present. The project .venv is NOT needed.
+REM  portable_app\python and installs the packages from requirements.txt
+REM  into it (uv if present, pip otherwise). Later runs are fast -
+REM  everything is skipped when already present. The project .venv is NOT needed.
 REM
 REM  Config: adjust PYBASE below if your base Python is elsewhere.
 REM ============================================================
