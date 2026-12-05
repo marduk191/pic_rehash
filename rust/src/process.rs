@@ -416,4 +416,22 @@ mod tests {
             assert!(rep.ok, "{want}: {rep:?}");
         }
     }
+
+    #[test]
+    fn tiny_1x1_paranoid_no_panic() {
+        // Regression: 1x1 images used to crash the pipeline - crop_edges
+        // underflowed on `w - 8` and photodna_edge indexed past a 1-element
+        // magnitude vector. The full paranoid path must survive.
+        let dir = std::env::temp_dir().join("piccloak_test_tiny");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("tiny.png");
+        DynamicImage::ImageRgb8(ImageBuffer::from_fn(1, 1, |_, _| Rgb([10, 200, 30])))
+            .save(&src)
+            .unwrap();
+        let opts = crate::opts::default_opts("paranoid");
+        let dst = dir.join("out.png");
+        let rep = process_one(&src, &dst, &opts, Some(3)).unwrap();
+        assert_ne!(rep.src_md5, rep.dst_md5, "md5 must change even for 1x1");
+    }
 }

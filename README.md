@@ -53,16 +53,18 @@ launches the GUI from `portable_app`), or build + drive the CLI yourself:
     piccloak.exe one.jpg two.png --preset paranoid --pad-bytes --seed 7
     piccloak.exe img.jpg --probe     # size / md5 / pHash report
     piccloak.exe img.jpg --nnhash    # show the 96-bit Apple NeuralHash
-    piccloak.exe img.jpg --nnhash-break   # break it (PGD) -> ./cloaked
+    piccloak.exe img.jpg --nnhash-break   # break it (PGD) -> pics folder next to the exe
     piccloak.exe --selftest          # offscreen GUI layout check
 
-Output: `<name>_cloaked.<ext>` into a `cloaked` folder next to each image,
+Output: `<name>_cloaked.<ext>` into the `pics` folder next to the exe,
 or one chosen `--out DIR`. The report shows old->new md5 and the distances
 for all nine fingerprints (a/d/p/g/wHash, PDQ, BlockHash, ColorHash) so you
 can see how far the copy drifted.
 
 Formats: JPEG, PNG, WebP, TIFF and BMP input are accepted; output keeps the
-source format (PNG fallback for anything exotic).
+source format (PNG fallback for anything exotic). WEBP output is
+lossless (VP8L) - the Rust encoder has no lossy WebP, so WebP copies
+are larger but byte-fresh.
 
 Reproducible: a fixed `--seed` (or the GUI seed field) reproduces identical
 bytes — there is a test for it; blank seed varies the cloak per file.
@@ -82,7 +84,7 @@ model).
 will not accept a result until *all seven* clear their floor, which scales
 with bit length (Medium's min_dist 6 means >=6 of 64 bits and >=24 of 256;
 Strong targets >=10). Distances from a real Medium run on a dashboard photo:
-- **pHash** (64b) — the classic DCT hash, imagehash/pyimgur sites. dP=14
+- **pHash** (64b) — median-threshold DCT hash, the imagehash/pyimgur family. dP=14
 - **aHash** (64b) — average-hash dedupe. dA=7
 - **dHash** (64b) — gradient hash, imagehash pipelines. dD=6
 - **gHash** (64b) — gradient-magnitude DCT. dG=8
@@ -139,7 +141,8 @@ compares is one PicCloak moves):
 ## NeuralHash (Apple)
 - `--nnhash` prints an image's 96-bit NeuralHash (fast, ~5s model load).
 - `--nnhash-break` runs a gradient attack (PGD/Adam) to flip the embedding's
-  bits and writes the evasive copy to `--out` or `./cloaked` (~30-60s on CPU).
+  bits and writes the evasive copy to `--out` or the `pics` folder next to
+  the exe (~30-60s on CPU).
 
 Both shell out to `neuralhash/nnhash_break.py`, executed by the portable
 Python in `portable_app/python` (torch + onnx2pytorch + numpy + pillow).
@@ -184,6 +187,10 @@ the scaling/fuzz set; Paranoid enables everything except `color_redist` (see
   `--nnhash-break` is the dedicated answer for the NeuralHash detector.
 - `Fake camera info` writes plausible Make/Model/DateTime EXIF so a
   stripped-image check does not stand out.
+- TIFF output is pixels-only: the metadata modes (keep/fake EXIF) do not
+  apply to TIFF.
+- Grayscale+alpha PNGs lose transparency under `sensor_noise` or
+  `photodna_edge` (strong/paranoid presets) - those output opaque RGB.
 
 ## License & changelog
 

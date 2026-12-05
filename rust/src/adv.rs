@@ -712,7 +712,9 @@ fn photodna_edge(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
     // Keep the top 8% of edge magnitudes.
     let mut mag = base_edge.clone();
     mag.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
-    let thresh = mag[(wu * hu * 8 / 100).max(1)].max(1.0);
+    // index clamped: 1x1 images have a 1-element vector, where the 8% index
+    // would run off the end
+    let thresh = mag[(wu * hu * 8 / 100).max(1).min(mag.len() - 1)].max(1.0);
     // Evolution strategy: K candidate jitter strengths, keep the max edge change.
     let base_amp = 4.0 + 16.0 * s;
     let mut best_delta: Vec<i32> = vec![0; wu * hu];

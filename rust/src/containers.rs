@@ -143,7 +143,13 @@ pub fn jpeg_dqt_tables(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 pub fn jpeg_size(bytes: &[u8]) -> Option<(u16, u16)> {
     let segs = jpeg_split(bytes)?;
     for s in segs {
-        if matches!(s.marker, 0xc0..=0xcf) && !s.tail && s.data.len() >= 7 {
+        // SOF0..SOF13/C1..C3 only — exclude DHT (0xC4), JPG (0xC8), DAC (0xCC),
+        // whose payloads are not dimensions
+        if matches!(s.marker, 0xc0..=0xcf)
+            && !matches!(s.marker, 0xc4 | 0xc8 | 0xcc)
+            && !s.tail
+            && s.data.len() >= 7
+        {
             let h = u16::from_be_bytes([s.data[1], s.data[2]]);
             let w = u16::from_be_bytes([s.data[3], s.data[4]]);
             return Some((w, h));

@@ -1,4 +1,4 @@
-use image::{DynamicImage, ImageBuffer, Rgb, GenericImageView};
+use image::{DynamicImage, ImageBuffer, Rgb};
 use piccloak::{adv, hashes, rng::Rng2};
 
 fn hex(h: u64) -> String { format!("{h:042b}") }

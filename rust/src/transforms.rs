@@ -24,8 +24,12 @@ fn sat(v: i32) -> u8 {
 }
 
 pub(crate) fn crop_edges(img: &DynamicImage, rng: &mut Rng2, s: f64) -> DynamicImage {
-    let mut m = rng.range(1, 2 + (18.0 * s) as i64) as u32;
     let (w, h) = img.dimensions();
+    if w < 8 || h < 8 {
+        // too small to crop safely: `w - 8` would underflow
+        return img.clone();
+    }
+    let mut m = rng.range(1, 2 + (18.0 * s) as i64) as u32;
     if w < 4 * m + 8 || h < 4 * m + 8 {
         m = 1;
     }

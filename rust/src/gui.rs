@@ -15,7 +15,9 @@ use eframe::egui;
 use eframe::egui::{Color32, ProgressBar, ScrollArea, Ui, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 
 pub const WINDOW_TITLE: &str = "PicCloak — image hash & fingerprint cloak";
 
@@ -151,6 +153,8 @@ struct JobState {
     done: usize,
     current: String,
     rx: Option<Receiver<Result<JobResult, String>>>,
+    /// Set to false when the job finishes so the repaint thread can exit.
+    stop: Option<Arc<AtomicBool>>,
     log: Vec<String>,
     results: Vec<(PathBuf, PathBuf)>,
 }
@@ -291,6 +295,8 @@ impl App {
         self.job.log.clear();
         self.job.results.clear();
         self.job.rx = Some(rx);
+        let stop = Arc::new(AtomicBool::new(true));
+        self.job.stop = Some(stop.clone());
         std::thread::spawn(move || {
             let mut rng_seed = seed;
             for src in files {
@@ -314,9 +320,13 @@ impl App {
             }
         });
         let c = ctx.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            c.request_repaint();
+        std::thread::spawn(move || {
+            // Exit when the job finishes; an immortal loop would leak a
+            // thread and keep repainting the GUI forever.
+            while stop.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                c.request_repaint();
+            }
         });
     }
 
@@ -341,6 +351,8 @@ impl App {
         self.job.log.clear();
         self.job.results.clear();
         self.job.rx = Some(rx);
+        let stop = Arc::new(AtomicBool::new(true));
+        self.job.stop = Some(stop.clone());
         std::thread::spawn(move || {
             for src in files {
                 let name = src
@@ -370,9 +382,11 @@ impl App {
             }
         });
         let c = ctx.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            c.request_repaint();
+        std::thread::spawn(move || {
+            while stop.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                c.request_repaint();
+            }
         });
     }
 
@@ -424,6 +438,10 @@ impl App {
                 Err(TryRecvError::Disconnected) => {
                     self.job.running = false;
                     self.job.rx = None;
+                    if let Some(f) = &self.job.stop {
+                        f.store(false, Ordering::Relaxed);
+                    }
+                    self.job.stop = None;
                     break;
                 }
             }
