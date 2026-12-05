@@ -3,6 +3,29 @@
 All notable changes to PicCloak are documented here.
 Versions follow semver; dates are when the release was cut.
 
+## [1.0.1] - 2026-12-04
+
+Correctness audit over the Rust engine + GUI.
+
+### Fixed
+- 1x1 (and sub-8px) images no longer crash the pipeline: `crop_edges`
+  underflowed on `w - 8`, and `photodna_edge` indexed past a 1-element
+  magnitude vector. The full paranoid path now survives tiny images.
+- GUI background jobs no longer leak a repaint thread per run: the 8 fps
+  repaint loop now stops when the job channel closes.
+- `jpeg_size` no longer misreads DHT/JPG/DAC markers (0xC4/0xC8/0xCC) as
+  a SOF0 frame header.
+- README: output folder is the `pics` dir next to the exe (was documented
+  as `cloaked/`); pHash described as the median-threshold DCT family
+  (same family as imagehash, not byte-identical); documented WEBP
+  lossless output, TIFF pixels-only, and grayscale+alpha transparency
+  caveats.
+
+### Added
+- `onnx` declared in requirements.txt (`convert_onnx.py` imports it
+  directly; it was only present transitively).
+- Regression test `tiny_1x1_paranoid_no_panic` — 33 tests total.
+
 ## [1.0.0] - 2026-12-02
 
 The Rust app became the main app (the Python/tkinter prototype was removed).
